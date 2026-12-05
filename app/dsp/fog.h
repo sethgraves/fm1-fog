@@ -22,7 +22,7 @@ typedef struct {
     uint8_t run;                         /* the pattern playing */
     uint8_t voice;                       /* FD_V_* */
 } fd_cfg_t;
-enum { FD_V_SAW, FD_V_PULSE, FD_V_ORGAN, FD_V_FM, FD_V_PLUCK, FD_V_PAD, FD_V_NOISE, FD_NVOICE };
+enum { FD_V_SAW, FD_V_ORGAN, FD_V_PLUCK, FD_V_PAD, FD_V_NOISE, FD_NVOICE };   /* (STRING is the pluck) */
 
 extern volatile fd_cfg_t fd_cfg;
 

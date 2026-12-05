@@ -315,6 +315,28 @@ int main(int argc, char **argv)
         printf("slicer: closed %.1f %% of the time (want about 37)\n", 100.0 * closed / total);
         if (closed * 100 < total * 30 || closed * 100 > total * 45) fails++;
     }
+    /* 8. every voice: stabs, keys, all the glitches, the danger zone: no bad values, a sound */
+    {
+        int vv;
+        for (vv = 0; vv < FD_NVOICE; vv++) {
+            double r;
+            fd_init();
+            memset(ebuf, 0, sizeof ebuf);
+            fd_cfg.voice = (uint8_t)vv; fd_cfg.run = 1; fd_cfg.dub = 62; fd_cfg.hiss = 40; fd_cfg.space = 45;
+            fd_cfg.decay = 100; fd_cfg.tone = 100; fd_cfg.busy = 100;
+            r = run(4, 0, 0);
+            for (int k3 = 0; k3 < 5; k3++) fd_pick(k3);
+            fd_cfg.dub = 100;
+            for (int k3 = 0; k3 < FX_N; k3++) fd_fx(k3, 1);
+            run(3, 0, 0);
+            for (int k3 = 0; k3 < FX_N; k3++) fd_fx(k3, 0);
+            fd_cfg.decay = 0; fd_cfg.tone = 0; fd_cfg.dub = 62;
+            run(3, 0, 0);
+            printf("voice %d: rms %.3f, bad %u\n", vv, r, fd_bad);
+            if (fd_bad || r < 0.02) fails++;
+        }
+        fd_cfg.voice = 0; fd_cfg.decay = 40; fd_cfg.tone = 38; fd_cfg.busy = 35;
+    }
     printf(fails ? "FAILED %d\n" : "ok\n", fails);
     return fails != 0;
 }

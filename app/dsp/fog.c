@@ -132,7 +132,6 @@ typedef struct {
     uint32_t wait, n_atk, n_hold, n_dec, age, born;
     float g, dg;                         /* the filter this block: set by fd_render (the RAM code calls no flash) */
     float gain, k;                       /* the voice's level; its filter's damping (1/Q) */
-    float fmi, fmk;                      /* FM: the index and its fall a sample */
     float kd_[4], kg[4], kz[4];          /* plucked: the delay (samples), the loss a pass, the last sample */
     uint32_t kp;
     svf_t f, nf[4];
@@ -146,13 +145,11 @@ static const uint8_t PENTA[5] = {0, 3, 5, 7, 10};
 
 /* The voices. The same four notes and the same knobs in each: LENGTH how long it sounds, TONE how bright.
  *   SAW     the sketch's: two detuned saws a note, a resonant low-pass sweeping down
- *   PULSE   hollow: two narrow pulses a note (15 %), through a band-pass sweeping down, thin and boxy
  *   ORGAN   a square a note and a sine an octave up, softly keyed (8 ms), held for most of its length, a plain low-pass
- *   FM      an electric piano / bell: a sine modulated by itself, the index falling fast (TONE: how hard)
- *   PLUCK   a plucked string a note (Karplus-Strong): TONE the pluck's brightness, LENGTH how long it rings
+ *   STRING  a plucked string a note (Karplus-Strong): TONE the pluck's brightness, LENGTH how long it rings
  *   PAD     two detuned triangles a note, a slow swell (LENGTH: the swell), a gentle low-pass
  *   NOISE   noise through four narrow band-passes at the notes: a chord heard through static */
-static const float V_GAIN[FD_NVOICE] = {1.0f, 1.09f, 0.29f, 0.66f, 2.13f, 0.39f, 0.60f};   /* level-matched to the saw */
+static const float V_GAIN[FD_NVOICE] = {1.0f, 0.29f, 2.4f, 0.39f, 0.60f};   /* level-matched to the saw */
 
 static void stab(uint32_t at, int degree, const fd_cfg_t *c)
 {
@@ -186,13 +183,6 @@ static void stab(uint32_t at, int degree, const fd_cfg_t *c)
     r = len + 0.044f;
     v->k = K_3DB;
     switch (ty) {
-    case FD_V_PULSE:
-        top *= 1.3f;
-        end = fm_maxf(220.0f, top * 0.25f);
-        v->k = 0.9f;
-        for (k = 0; k < 4; k++)          /* the pulses' second edge, 15 % on */
-            v->ph[2 * k + 1] = 0.0f;
-        break;
     case FD_V_ORGAN:
         top = 500.0f + t * t * 5000.0f;
         end = top;
@@ -200,12 +190,6 @@ static void stab(uint32_t at, int degree, const fd_cfg_t *c)
         a = 0.008f;
         h = len * 0.6f;
         r = len * 0.4f + 0.08f;
-        break;
-    case FD_V_FM:
-        v->fmi = 0.6f + t * 4.0f;
-        v->fmk = ramp_k(1.0f, 0.1f, 0.25f + len * 0.3f);
-        a = 0.003f;
-        r = len * 1.3f + 0.1f;
         break;
     case FD_V_PLUCK: {
         float lp = 0.12f + t * 0.88f, z = 0.0f, t60 = len * 2.2f + 0.2f;
@@ -277,12 +261,6 @@ static float vc_cut(const vc_t *v, uint32_t age)   /* the sweep: exponential fro
     return v->top * fm_exp2f(v->lr * a / v->len);
 }
 
-FDI float wrapf(float q)                 /* into [0, 1), for q in (-2, 3) */
-{
-    q += 2.0f;
-    return q - (float)(int32_t)q;
-}
-
 /* one sample of the voice's oscillators, before its filter */
 FDI float vc_osc(vc_t *v, int16_t (*ks)[KSN])
 {
@@ -298,15 +276,6 @@ FDI float vc_osc(vc_t *v, int16_t (*ks)[KSN])
             v->ph[j] = p >= 1.0f ? p - 1.0f : p;
         }
         return s;
-    case FD_V_PULSE:                     /* a pulse: a saw less the same saw 15 % on */
-        for (j = 0; j < NOSC; j++) {
-            float p = v->ph[j], d = v->inc[j], q = p + 0.15f;
-            q = q >= 1.0f ? q - 1.0f : q;
-            s += (p + p - blep(p, d)) - (q + q - blep(q, d));
-            p += d;
-            v->ph[j] = p >= 1.0f ? p - 1.0f : p;
-        }
-        return s * 1.4f;
     case FD_V_ORGAN:                     /* a square (two saws half a cycle apart) and a sine an octave up */
         for (j = 0; j < 8; j += 2) {
             float p = v->ph[j], d = v->inc[j], q = p + 0.5f, o;
@@ -318,15 +287,6 @@ FDI float vc_osc(vc_t *v, int16_t (*ks)[KSN])
             v->ph[j] = p >= 1.0f ? p - 1.0f : p;
         }
         return s * 1.2f;
-    case FD_V_FM:                        /* a sine modulated by itself (1 : 1), a little 3.5 : 1 for the bell */
-        for (j = 0; j < 8; j += 2) {
-            float p = v->ph[j], d = v->inc[j], b = wrapf(p * 3.5f - (float)(int32_t)(p * 3.5f));
-            s += psin01(wrapf(p + v->fmi * (0.159f * psin01(p) + 0.04f * psin01(b))));
-            p += d;
-            v->ph[j] = p >= 1.0f ? p - 1.0f : p;
-        }
-        v->fmi *= v->fmk;
-        return s * 2.2f;
     case FD_V_PLUCK:                     /* four strings: the line, read a fraction late, averaged, a little lost */
         for (j = 0; j < 4; j++) {
             float d = v->kd_[j], fr, x0, x1, x, y;
@@ -380,14 +340,8 @@ FD_RAM void vc_run(vc_t *v, float *out, uint32_t n)
     for (; i < n; i++) {
         float s = vc_osc(v, ks);
         switch (v->type) {
-        case FD_V_FM:
-        case FD_V_PLUCK:                 /* no filter: TONE is in the sound itself */
+        case FD_V_PLUCK:                 /* no filter: TONE is in the pluck itself */
             y = s;
-            break;
-        case FD_V_PULSE:
-        case FD_V_NOISE:
-            svf(&v->f, s, g, v->k, &lo, &bp);
-            y = v->type == FD_V_PULSE ? bp * v->k * 1.6f : lo;
             break;
         default:
             svf(&v->f, s, g, v->k, &lo, &bp);

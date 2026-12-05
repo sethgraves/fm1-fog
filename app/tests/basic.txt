@@ -122,6 +122,28 @@ key 16 up
 key 18 up
 wait 3000
 expect bad 0
+# the voices on PRESET: each for a few seconds with chords, round to the saw again
+turn PRESET 1
+expect voice 1
+key 2 down
+wait 30
+key 2 up
+wait 3000
+turn PRESET 1
+expect voice 2
+key 4 down
+wait 30
+key 4 up
+wait 3000
+turn PRESET 1
+expect voice 3
+key 6 down
+wait 30
+key 6 up
+wait 3000
+turn PRESET 1
+expect voice 0
+expect bad 0
 # the key: ALGORITHM
 turn ALGO 1
 expect key 10
