@@ -42,16 +42,26 @@ press LFO
 turn K2 20
 release LFO
 expect wob_tone 40
+# (checked again below, after more wobble)
 wait 6000
 shot wobble.png
-# HISS on PRESET, and its wobble with LFO held
-turn PRESET -5
-expect hiss 30
+# LFO tapped twice, then held with every knob on both layers (each label longer than the rest): no crash
+tap LFO
+tap LFO
 press LFO
-turn PRESET 15
+turn K1 3
+turn K2 3
+turn K3 3
+turn K4 3
+press GLO
+turn K1 3
+turn K2 5
+turn K3 3
+turn K4 3
+release GLO
 release LFO
-expect wob_hiss 30
-expect hiss 30
+expect wob_hiss 10
+wait 3000
 # the key: ALGORITHM
 turn ALGO 1
 expect key 10

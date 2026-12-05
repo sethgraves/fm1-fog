@@ -8,7 +8,6 @@
  *
  *   K1 LENGTH  K2 TONE  K3 ECHO  K4 HITS;  GLO held: K1 SPACE  K2 HISS  K3 TEMPO  K4 WOBBLE (its speed)
  *   LFO held + a knob: that knob's wobble depth instead of its value (0: still)
- *   PRESET (the knob by the screen) HISS, any time (also GLO + K2)
  *   ALGORITHM key  MASTER volume  PLAY the pattern on / off  SEQ the next chord from the next bar  SAVE power-on sound
  *   HOME (for testing): the busiest moment's CPU since the last press, and any dropouts
  *
@@ -183,7 +182,7 @@ void app_say(const char *a, const char *b)
 
 static void speak(void)
 {
-    char t[64], n[8];
+    char t[64], n[12];
     if (ann_on() && ann_where()) {
         t[0] = 0;
         text_cat(t, NN[set.key]);
@@ -224,7 +223,7 @@ static void key_up(uint32_t k) { (void)k; }
 
 static void knob_turn(int p, int32_t d)
 {
-    char t[12];
+    char t[32];                          /* "LENGTH WOBBLE" and the like (12 overran: the crash with LFO held) */
     if (ui.lfo) {                        /* LFO held: the knob's wobble depth */
         if (p >= NWOB) {
             app_say(P_NAME[p], "NO WOBBLE");
@@ -321,7 +320,7 @@ static void input(void)
             app_say("NEXT CHORD", set.run ? "FROM THE NEXT BAR" : "");
             break;
         case B_HOME: {                   /* the meter, for testing: the busiest block since the last press */
-            char a[16], b[24], v[8];
+            char a[32], b[32], v[12];
             a[0] = b[0] = 0;
             text_cat(a, "CPU PEAK ");
             int_text((int32_t)(fd_busy_us * 100u / 5805u), v);
@@ -359,8 +358,6 @@ static void input(void)
         app_say("KEY", NN[set.key]);
         ui.redraw_keys = 1;
     }
-    if ((d = plat_enc(EN_PRESET)) != 0)   /* HISS on its own knob, to ride; LFO held: its wobble */
-        knob_turn(P_HISS, d);
     for (k = 0; k < 4; k++)
         if ((d = plat_enc((int)(EN_K1 + k))) != 0)
             knob_turn(LAYER[ui.glo][k], d);
@@ -403,7 +400,7 @@ static void chord_text(int deg, char *t)   /* the chord's four notes, low to hig
 
 static void draw_top(void)
 {
-    char t[40], n[8];
+    char t[64], n[12];
     uint32_t now = plat_ms(), k;
     /* the header: the key and the tempo */
     cv_begin(240, 30, C_FPANEL);
