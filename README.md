@@ -52,3 +52,4 @@ On a computer, without an FM-1:
 - next: the glitch keys. Before the echo: Slow stutter, Lossy, Dropout. After it: Stutter, Reverse, Slicer, Echo
   throw, Filter dive
 - v2: internet radio from FM-1 RADIO as the fog bed
+- to revisit: make it playable like JAZZBIENT, with pads played from the keys over the dub chord
