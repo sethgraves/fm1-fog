@@ -558,7 +558,7 @@ static void pre_run(float *x, uint32_t n, float sd)
  *   Reverse: the last beat, backwards (480-sample fades). Held with Stutter, Reverse wins
  *   Slicer: an SP-404 style chop, straight 16ths locked to the tempo: each 16th open for its first 55 %, at the level
  *           its pattern says; each press the next of six patterns
- *   Echo throw (in the echo, fd_render): everything into the echo at full feedback while held
+ *   Echo throw (in the echo, fd_render): instant overkill while held, the Thermae's left switch
  *   Filter dive: a resonant low-pass (Q 4 dB) down to 170 Hz while held (0.4 s), back up slowly (1.1 s, about 2 s
  *                to open) */
 #define QN 32768u                        /* a beat at 90 bpm, stereo */
@@ -926,15 +926,20 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
         }
     pre_run(b_ch, n, step_len);
     /* the faders, glided as the sketch's (.08 s) */
-    {                                    /* Echo throw: full feedback (at least 1), 1.8 x in, at least 0.9 out */
-        float lv = echo_level(d), fb = echo_fb(d);
+    {   /* Echo throw: instant overkill (Chase Bliss Thermae's left switch held, Death By Audio style): in 5 ms the loop
+         * past where ECHO's top takes it (feedback 1.15, the drive 6 x), 2 x in, at least 0.9 out, and the leveler
+         * 6 dB more room. Let go, it eases back (.08 s) and the tail decays as ECHO says */
+        float lv = echo_level(d), fb = echo_fb(d), dr = echo_drive(d), k = k08;
         if (gfx[FX_THROW]) {
             lv = fm_maxf(lv, 0.9f);
-            fb = fm_maxf(fb, 1.0f);
+            fb = fm_maxf(fb, 1.15f);
+            dr = 6.0f;
+            k = tau_k(0.005f);
         }
-        glide(&g_eout, lv * 1.1f, k08, n, &fx.eout, &fx.s_eout);
-        glide(&g_fb, fb, k08, n, &fx.fb, &fx.s_fb);
-        glide(&g_ein, gfx[FX_THROW] ? 1.8f : 1.0f, k08, n, &fx.ein, &fx.s_ein);
+        glide(&g_eout, lv * 1.1f, k, n, &fx.eout, &fx.s_eout);
+        glide(&g_fb, fb, k, n, &fx.fb, &fx.s_fb);
+        glide(&g_ein, gfx[FX_THROW] ? 2.0f : 1.0f, k, n, &fx.ein, &fx.s_ein);
+        glide(&g_drv, dr, k, n, &fx.drv, &fx.s_drv);
     }
     {                                    /* Filter dive: 170 Hz in 0.4 s held, 20 kHz in 1.1 s let go */
         float to = gfx[FX_DIVE] ? 170.0f : 20000.0f, k = tau_k(gfx[FX_DIVE] ? 0.4f : 1.1f), h0 = dv_hz;
@@ -944,7 +949,6 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     }
     fx.sd = step_len;
     fx.slicer = gfx[FX_SLICER];
-    glide(&g_drv, echo_drive(d), k08, n, &fx.drv, &fx.s_drv);
     glide(&g_rv, fm_clampf(c.space, 0.0f, 100.0f) * 0.007f, k08, n, &fx.rv, &fx.s_rv);
     glide(&g_hiss, hiss_gain(c.hiss), k08, n, &fx.hiss, &fx.s_hiss);
     glide(&g_crk, fm_clampf(c.hiss, 0.0f, 100.0f) * 0.005f, k08, n, &fx.crk, &fx.s_crk);
@@ -957,8 +961,9 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     fx.damp = 1.0f - fm_exp2f(-6.2831853f * 1.442695f * 3600.0f / FD_SR);
     {                                    /* the echo's leveler (above) */
         float x = 3.0103f * fm_log2f(fm_maxf(el_env, 1e-9f)), to = 1.0f, k;
-        if (x > EL_T_DB)
-            to = fm_db2lin((1.0f / EL_RATIO - 1.0f) * (x - EL_T_DB));
+        float t = EL_T_DB + (gfx[FX_THROW] ? 6.0f : 0.0f);   /* Echo throw: 6 dB more room */
+        if (x > t)
+            to = fm_db2lin((1.0f / EL_RATIO - 1.0f) * (x - t));
         k = fm_minf(1.0f, (float)n / ((to < el_g ? 0.02f : 0.3f) * FD_SR));
         fx.eg = el_g;
         el_g += (to - el_g) * k;

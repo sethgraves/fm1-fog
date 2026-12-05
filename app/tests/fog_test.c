@@ -259,7 +259,7 @@ int main(int argc, char **argv)
         fd_fx(FX_THROW, 0);
         run(3, f, &pk);
         printf("throw: rms %.3f against %.3f before\n", b, a);
-        if (b < a || b > a * 3.0) fails++;
+        if (b < a * 1.5 || b > a * 4.0) fails++;   /* the throw: overkill, about 7 dB over */
         top0 = 20 * log10(dv_hz);
         fd_fx(FX_DIVE, 1);
         run(3, f, &pk);                  /* (the sketch's glide: 0.4 s to 37 %, so about 3 s to the bottom) */

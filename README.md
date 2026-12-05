@@ -28,6 +28,8 @@ its sound, figure for figure.
 | SAVE | keeps everything as the power-on sound |
 | HOME | for testing: the busiest moment's CPU since the last press, and any dropouts |
 
+Echo throw (A) is instant overkill while held, like a Chase Bliss Thermae's left switch: in 5 ms the echo goes past the top of the ECHO knob into distortion, and the leveler gives it 6 dB more room. Let go and it decays away.
+
 ECHO is one knob for level and feedback. 0 to 50 brings it in, 50 to 85 longer tails, 85 to 100 the danger zone: the
 loop passes unity and a drive climbs, so it spirals into distortion. Pull it under 85 and it settles back.
 
