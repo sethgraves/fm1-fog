@@ -23,7 +23,7 @@ void fd_prof_reset(void) { prof_reset = 1; }
 /* What the RAM code (below) uses is always inlined and calls nothing in the flash (plat.h PLAT_RAM_CODE) */
 #define FDI static inline __attribute__((always_inline))
 #define FD_RAM static PLAT_RAM_CODE __attribute__((noinline))
-FDI float f_abs(float x) { return fm_fabsf(x); }
+FDI float f_abs(float x) { return x < 0.0f ? -x : x; }
 FDI float f_max(float a, float b) { return a > b ? a : b; }
 FDI float f_clamp(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 /* a real number, and not a runaway one: the sketch's guard (a silent frame in Lossy once jammed the whole echo).
@@ -44,6 +44,12 @@ FDI uint32_t rnd(void)
     rng ^= rng >> 17;
     rng ^= rng << 5;
     return rng;
+}
+/* tanh on [-1.6, 1.6] (the saturator's range), a 7/6 Pade: within 1e-5 there, and in the RAM code with no calls */
+FDI float f_tanh(float x)
+{
+    float z = x * x;
+    return x * (135135.0f + z * (17325.0f + z * (378.0f + z))) / (135135.0f + z * (62370.0f + z * (3150.0f + z * 28.0f)));
 }
 FDI float rndf(void) { return (float)(rnd() >> 8) * (1.0f / 16777216.0f); }   /* 0..1 */
 FDI float rnds(void) { return rndf() * 2.0f - 1.0f; }                         /* -1..1 */
@@ -118,6 +124,7 @@ typedef struct {
     float env, ka, kd, top, lr;          /* lr: log2(end / top) */
     float len;                           /* samples */
     uint32_t wait, n_atk, n_dec, age, born;
+    float g, dg;                         /* the filter this block: set by fd_render (the RAM code calls no flash) */
     svf_t f;
     uint8_t on;
 } vc_t;
@@ -187,8 +194,8 @@ FD_RAM void vc_run(vc_t *v, float *out, uint32_t n)
     i = v->wait;
     v->wait = 0;
     m = n - i;
-    g = tanw(vc_cut(v, v->age));
-    dg = (tanw(vc_cut(v, v->age + m)) - g) / (float)m;
+    g = v->g;
+    dg = v->dg;
     for (; i < n; i++) {
         float s = 0.0f;
         for (j = 0; j < NOSC; j++) {
@@ -434,7 +441,7 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
             svf(&elp, h, fx.g_lp, K_1DB, &y, &bp);
             y *= fx.drv;
             y = f_clamp(y, -1.0f, 1.0f);
-            y = fm_tanhf(1.6f * y) * 0.625f;
+            y = f_tanh(1.6f * y) * 0.625f;
             if (!f_ok(y)) {              /* a bad value in the loop: the loop starts clean */
                 y = 0.0f;
                 ehp.a = ehp.b = elp.a = elp.b = 0.0f;
@@ -542,8 +549,15 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     }
     fd_degree = c_deg;
     for (k = 0; k < NV; k++)
-        if (vc[k].on)
-            PLAT_FAR(vc_run)(&vc[k], b_ch, n);
+        if (vc[k].on) {
+            vc_t *v = &vc[k];
+            uint32_t m = v->wait >= n ? 0u : n - v->wait;
+            if (m) {                     /* the sweep across the part of the block it sounds in */
+                v->g = tanw(vc_cut(v, v->age));
+                v->dg = (tanw(vc_cut(v, v->age + m)) - v->g) / (float)m;
+            }
+            PLAT_FAR(vc_run)(v, b_ch, n);
+        }
     /* the faders, glided as the sketch's (.08 s) */
     glide(&g_eout, echo_level(d) * 1.1f, k08, n, &fx.eout, &fx.s_eout);
     glide(&g_fb, echo_fb(d), k08, n, &fx.fb, &fx.s_fb);

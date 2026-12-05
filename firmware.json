@@ -8,6 +8,7 @@
   "description": "Ambient dub for the FM-1, after Vladislav Delay, Markus Guentner and Triola: a pentatonic chord soaked in tape echo, hiss and crackle, played by riding its length, tone and echo. The top of the echo spirals into distortion.",
   "tags": ["synth", "ambient"],
   "source": "https://github.com/sethgraves/fm1-fog",
+  "screenshot": "app/docs/img/screen-playing.png",
   "hardware": {
     "models": ["FM-1"],
     "flash": ["856014", "B36014"],

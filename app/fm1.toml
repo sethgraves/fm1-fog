@@ -16,4 +16,4 @@ description = "Ambient dub for the FM-1, after Vladislav Delay, Markus Guentner 
 tags = ["synth", "ambient"]
 install = ""
 site = ""
-screenshot = "docs/img/screen-playing.png"
+screenshot = "app/docs/img/screen-playing.png"
