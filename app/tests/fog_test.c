@@ -223,6 +223,84 @@ int main(int argc, char **argv)
             fails++;
         }
     }
+    /* 6. the glitches after the echo. Filter dive: the top must go when held and come back; Slicer: gaps on the 16ths;
+     *    Echo throw: louder but held by the leveler; every glitch at once; nothing stuck after */
+    {
+        double a, b, c2, top0, top1, top2;
+        int pn;
+        fd_init();
+        memset(ebuf, 0, sizeof ebuf);
+        fd_cfg.run = 1;
+        fd_cfg.hiss = 40;
+        fd_cfg.dub = 62;
+        snprintf(p, sizeof p, "%s/glitch_post.wav", dir);
+        f = wav_open(p);
+        pk = 0;
+        a = run(6, f, &pk);
+        fd_fx(FX_STUTTER, 1);
+        run(3, f, &pk);
+        fd_fx(FX_STUTTER, 0);
+        run(2, f, &pk);
+        fd_fx(FX_REVERSE, 1);
+        run(4, f, &pk);
+        fd_fx(FX_REVERSE, 0);
+        run(2, f, &pk);
+        for (pn = 0; pn < 3; pn++) {     /* three presses: patterns 1, 2, 3 */
+            fd_fx(FX_SLICER, 1);
+            run(2.5, f, &pk);
+            fd_fx(FX_SLICER, 0);
+            run(0.5, f, &pk);
+        }
+        printf("slicer pattern now %d (want 2)\n", sl_idx);
+        if (sl_idx != 2) fails++;
+        run(2, f, &pk);
+        fd_fx(FX_THROW, 1);
+        b = run(4, f, &pk);
+        fd_fx(FX_THROW, 0);
+        run(3, f, &pk);
+        printf("throw: rms %.3f against %.3f before\n", b, a);
+        if (b < a || b > a * 3.0) fails++;
+        top0 = 20 * log10(dv_hz);
+        fd_fx(FX_DIVE, 1);
+        run(3, f, &pk);                  /* (the sketch's glide: 0.4 s to 37 %, so about 3 s to the bottom) */
+        top1 = 20 * log10(dv_hz);
+        fd_fx(FX_DIVE, 0);
+        run(3, f, &pk);
+        top2 = 20 * log10(dv_hz);
+        printf("dive: cutoff %.0f Hz, held %.0f Hz, 3 s after %.0f Hz\n", pow(10, top0 / 20), pow(10, top1 / 20),
+               pow(10, top2 / 20));
+        if (pow(10, top1 / 20) > 300 || pow(10, top2 / 20) < 15000) fails++;
+        for (pn = 0; pn < FX_N; pn++)
+            fd_fx(pn, 1);
+        c2 = run(5, f, &pk);
+        for (pn = 0; pn < FX_N; pn++)
+            fd_fx(pn, 0);
+        run(5, f, &pk);
+        wav_close(f);
+        printf("every glitch at once: rms %.3f, peak %.3f, bad %u\n", c2, pk, fd_bad);
+        if (fd_bad) fails++;
+        if (qloop.on || qlm > 0.0f || sl_g < 0.999f || ploop.on || l_cm > 0.0f || dv_hz < 15000.0f) {
+            printf("a glitch stuck on\n");
+            fails++;
+        }
+    }
+    /* 7. the slicer's gate, read in blocks of 8 samples: closed for each 16th's last 45 %, less its 4 ms fade out (about
+     *    37 % of the time, measured under 0.05) */
+    {
+        int closed = 0, total = 0, bl;
+        fd_init();
+        fd_cfg.run = 1; fd_cfg.dub = 0; fd_cfg.space = 0; fd_cfg.hiss = 0;
+        sl_idx = -1;
+        for (bl = 0; bl < 44100 / 8; bl++) fd_render(buf, 8, 1.0f);
+        fd_fx(FX_SLICER, 1);
+        for (bl = 0; bl < 2 * 44100 / 8; bl++) {
+            fd_render(buf, 8, 1.0f);
+            if (bl > 100) { total++; if (sl_g < 0.05f) closed++; }
+        }
+        fd_fx(FX_SLICER, 0);
+        printf("slicer: closed %.1f %% of the time (want about 37)\n", 100.0 * closed / total);
+        if (closed * 100 < total * 30 || closed * 100 > total * 45) fails++;
+    }
     printf(fails ? "FAILED %d\n" : "ok\n", fails);
     return fails != 0;
 }

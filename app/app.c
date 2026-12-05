@@ -5,7 +5,7 @@
  * The chord keeps going on its own; you play it by riding its length, tone and echo, like a dub engineer.
  *   F3 .. B3         pick the chord: the nearest note of the minor pentatonic, with a stab now
  *   C4 and up        the glitch keys, held: C Stutter, D Slow stutter, E Reverse, F Lossy, G Dropout, A Echo throw,
- *                    B Filter dive, C# Slicer (every octave). Built so far: Slow stutter, Lossy, Dropout
+ *                    B Filter dive, C# Slicer (every octave; each Slicer press the next of six patterns)
  *
  *   K1 LENGTH  K2 TONE  K3 ECHO  K4 HITS;  GLO held: K1 SPACE  K2 HISS  K3 TEMPO  K4 WOBBLE (its speed)
  *   LFO held + a knob: that knob's wobble depth instead of its value (0: still)
@@ -217,8 +217,9 @@ static const int8_t GLITCH[12] = {FX_STUTTER, FX_SLICER, FX_SLOW, -1, FX_REVERSE
                                   FX_DIVE};
 static const char *const FX_NAME[FX_N] = {"STUTTER", "SLOW STUTTER", "REVERSE", "LOSSY", "DROPOUT", "ECHO THROW",
                                           "FILTER DIVE", "SLICER"};
-static const uint8_t FX_READY[FX_N] = {0, 1, 0, 1, 1, 0, 0, 0};   /* built so far: the ones before the echo */
+static const uint8_t FX_READY[FX_N] = {1, 1, 1, 1, 1, 1, 1, 1};
 static uint8_t fx_held[FX_N];            /* how many of its keys are down */
+static uint8_t sl_shown = 5;             /* the slicer's pattern, as the engine counts it (the first press: 1) */
 
 static void key_down(uint32_t k)
 {
@@ -232,9 +233,19 @@ static void key_down(uint32_t k)
         int fx = GLITCH[n % 12];
         if (fx < 0)
             return;
-        if (fx_held[fx]++ == 0)
+        if (fx_held[fx]++ == 0) {
             fd_fx(fx, 1);
-        app_say(FX_NAME[fx], FX_READY[fx] ? "" : "NEXT BUILD");
+            if (fx == FX_SLICER)
+                sl_shown = (uint8_t)((sl_shown + 1u) % 6u);
+        }
+        if (fx == FX_SLICER) {
+            char t[12] = "PATTERN ";
+            t[8] = (char)('1' + sl_shown);
+            t[9] = 0;
+            app_say(FX_NAME[fx], t);
+        } else {
+            app_say(FX_NAME[fx], FX_READY[fx] ? "" : "NEXT BUILD");
+        }
     }
 }
 static void key_up(uint32_t k)
@@ -597,6 +608,8 @@ int app_expect(const char *what, int *got)
         *got = (int)fd_bad;
     else if (!strcmp(what, "limited"))
         *got = (int)fd_limited;
+    else if (!strcmp(what, "slicer"))
+        *got = sl_shown;
     else if (!strcmp(what, "fx_slow"))
         *got = fx_held[FX_SLOW];
     else if (!strcmp(what, "voices"))

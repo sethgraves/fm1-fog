@@ -551,13 +551,69 @@ static void pre_run(float *x, uint32_t n, float sd)
     }
 }
 
+/* -------------------------------------------------- the glitches, after the echo --- */
+/* The sketch's second glitch unit (Glitch with loop ['reverse', 'stutter'], slicer; release 0.12 s) on the whole mix,
+ * after the echo and the reverb, before the compressor; and Filter dive before it (the sketch's master low-pass).
+ *   Stutter: the last 16th, again and again (360-sample fades)
+ *   Reverse: the last beat, backwards (480-sample fades). Held with Stutter, Reverse wins
+ *   Slicer: an SP-404 style chop, straight 16ths locked to the tempo: each 16th open for its first 55 %, at the level
+ *           its pattern says; each press the next of six patterns
+ *   Echo throw (in the echo, fd_render): everything into the echo at full feedback while held
+ *   Filter dive: a resonant low-pass (Q 4 dB) down to 170 Hz while held (0.4 s), back up slowly (1.1 s, about 2 s
+ *                to open) */
+#define QN 32768u                        /* a beat at 90 bpm, stereo */
+static int16_t qring[2][QN] FD_POOL;
+static uint32_t qw;
+static struct {
+    uint32_t len, start, fade;
+    float pos;
+    uint8_t on, rev;
+} qloop;
+static uint8_t qloop_on;
+static float qlm;
+static const float SL[6][16] = {
+    {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+    {1, .5f, 1, .5f, 1, .5f, 1, .5f, 1, .5f, 1, .5f, 1, .5f, 1, .5f},
+    {1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0},
+    {1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1},
+    {1, .4f, .7f, 1, .4f, .7f, 1, .4f, .7f, 1, .4f, .7f, 1, .6f, 1, .6f},
+    {1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0}};
+static int sl_idx = -1;
+static float sl_rem, sl_g = 1.0f;        /* the slicer's clock: samples to its next 16th; and its gate */
+static uint32_t sl_st;                   /* the 16th playing now */
+static float dv_hz = 20000.0f;           /* Filter dive's cutoff, glided */
+static svf_t dv[2];
+
+static void qloop_pick(float sd)         /* Stutter or Reverse pressed or let go */
+{
+    uint32_t len = 0;
+    uint8_t rev = 0;
+    if (gfx[FX_REVERSE]) {
+        len = (uint32_t)(sd * 4.0f);
+        rev = 1;
+    } else if (gfx[FX_STUTTER]) {
+        len = (uint32_t)sd;
+    }
+    if (len) {
+        if (len > QN - 8u)
+            len = QN - 8u;
+        qloop.len = len;
+        qloop.start = (qw - len) & (QN - 1u);
+        qloop.pos = 0.0f;
+        qloop.rev = rev;
+        qloop.fade = rev ? 480u : 360u;
+        qloop.on = 1;
+    }
+    qloop_on = len != 0;
+}
+
 /* ----------------------------------------------------------- the render --- */
 #define FD_MAXN 256u
 #define LIM_T 0.89f                      /* the limiter: nothing past -1 dB */
 #define MIX 0.63f                        /* the sketch's master gain at its Volume 70 (70 % x 0.9) */
 static float b_ch[FD_MAXN];
 static svf_t hs[2], cr[2];
-static float g_eout, g_fb, g_drv, g_rv, g_hiss, g_crk;   /* glided (setTargetAtTime .08 s) */
+static float g_eout, g_fb, g_drv, g_rv, g_hiss, g_crk, g_ein = 1.0f;   /* glided (setTargetAtTime .08 s) */
 static float cmp_env, cmp_g = 1.0f, lim_env, gain_now;
 /* the echo's leveler: on what comes out of the echo only (not inside its loop, so it still spirals and distorts as
  * tuned), its level averaged over 100 ms and held near where the echo sits at the power-on setting. Over that it
@@ -567,7 +623,10 @@ static float cmp_env, cmp_g = 1.0f, lim_env, gain_now;
 static float el_env, el_g = 1.0f;
 static struct {                          /* what the effects need, worked out once a block */
     float eout, s_eout, fb, s_fb, drv, s_drv, rv, s_rv, hiss, s_hiss, crk, s_crk;
-    float ed_to, ed_k, cg, s_cg, gain, eg, s_eg;
+    float ed_to, ed_k, cg, s_cg, gain, eg, s_eg, ein, s_ein;
+    float dg, s_dg, sd, sl_rem;          /* dive's filter; a 16th; the slicer's clock at the block's start */
+    uint32_t sl_st;
+    uint8_t slicer;
     float g_hp, g_lp, g_bp, g_ch, damp;
     float pk, epk;
     uint32_t bad;
@@ -652,7 +711,8 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
             cr_ = (cb - K_1DB * bp - lo) * fx.crk;
         }
         /* the echo: the chord and the crackle in */
-        ein = x + (cl + cr_) * 0.7f;
+        ein = (x + (cl + cr_) * 0.7f) * fx.ein;
+        fx.ein += fx.s_ein;
         if (!f_ok(ein)) {
             ein = 0.0f;
             fx.bad++;
@@ -704,6 +764,58 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
         if (!f_ok(l) || !f_ok(r)) {
             l = r = 0.0f;
             fx.bad++;
+        }
+        /* Filter dive (open, it passes all but a little bump near 18 kHz) */
+        svf(&dv[0], l, fx.dg, 0.631f, &l, &lo);
+        svf(&dv[1], r, fx.dg, 0.631f, &r, &lo);
+        fx.dg += fx.s_dg;
+        /* Stutter and Reverse: the mix's memory stops while a loop plays */
+        if (!qloop.on) {
+            qring[0][qw] = (int16_t)(f_clamp(l, -3.99f, 3.99f) * 8192.0f);
+            qring[1][qw] = (int16_t)(f_clamp(r, -3.99f, 3.99f) * 8192.0f);
+            qw = (qw + 1u) & (QN - 1u);
+        }
+        {
+            float lt = qloop_on ? 1.0f : 0.0f, fi = 1.0f / (0.03f * FD_SR), fo = 1.0f / (0.12f * FD_SR);
+            qlm += lt > qlm ? (lt - qlm < fi ? lt - qlm : fi) : -(qlm - lt < fo ? qlm - lt : fo);
+            if (qloop.on && qlm > 0.0f) {
+                uint32_t ip = (uint32_t)qloop.pos, ia;
+                float p = qloop.rev ? (float)(qloop.len - 1u - ip) : (float)ip, w = (float)ip / (float)qloop.fade,
+                      w2 = (float)(qloop.len - ip) / (float)qloop.fade;
+                w = w < w2 ? w : w2;
+                w = w < 1.0f ? w : 1.0f;
+                ia = (qloop.start + (uint32_t)p) & (QN - 1u);
+                l = l * (1.0f - qlm) + (float)qring[0][ia] * (1.0f / 8192.0f) * w * qlm;
+                r = r * (1.0f - qlm) + (float)qring[1][ia] * (1.0f / 8192.0f) * w * qlm;
+                qloop.pos += 1.0f;
+                if (qloop.pos >= (float)qloop.len)
+                    qloop.pos -= (float)qloop.len;
+            } else if (!qloop_on) {
+                qloop.on = 0;
+            }
+        }
+        /* Slicer: its clock always runs (with the pattern's when it plays) */
+        {
+            float tg = 1.0f, ph;
+            fx.sl_rem -= 1.0f;
+            if (fx.sl_rem <= 0.0f) {
+                fx.sl_rem += fx.sd;
+                fx.sl_st++;
+            }
+            ph = 1.0f - fx.sl_rem / fx.sd;
+            if (fx.slicer && sl_idx >= 0) {
+                tg = SL[sl_idx][fx.sl_st & 15u];
+                if (ph > 0.55f)
+                    tg = 0.0f;
+            }
+            sl_g += (tg - sl_g) * (tg < sl_g ? 1.0f / (0.004f * FD_SR) : 1.0f / (0.002f * FD_SR));
+            l *= sl_g;
+            r *= sl_g;
+        }
+        if (!f_ok(l) || !f_ok(r)) {
+            l = r = 0.0f;
+            fx.bad++;
+            dv[0].a = dv[0].b = dv[1].a = dv[1].b = 0.0f;
         }
         /* the compressor: 3 ms on, 250 ms off; its gain worked out once a block, glided across it */
         m = f_max(f_abs(l), f_abs(r));
@@ -768,6 +880,10 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
             gfx[fx] = (uint8_t)(e->deg >> 7);
             if (fx == FX_SLOW)
                 ploop_pick(step_len);
+            if (fx == FX_STUTTER || fx == FX_REVERSE)
+                qloop_pick(step_len);
+            if (fx == FX_SLICER && gfx[fx])
+                sl_idx = (sl_idx + 1) % 6;
         } else if (e->type == EV_NEXT) {
             if (c_run)
                 c_pending = 1;
@@ -782,6 +898,12 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
         c_next = 0.05f * FD_SR;
     }
     c_run = c.run;
+    if (c_run) {                         /* the slicer's clock: the pattern's while it plays (c_step: the next) */
+        sl_rem = c_next;
+        sl_st = c_step - 1u;
+    }
+    fx.sl_rem = sl_rem;
+    fx.sl_st = sl_st;
     for (i = 0; i < n; i++)
         b_ch[i] = 0.0f;
     if (c_run) {
@@ -804,8 +926,24 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
         }
     pre_run(b_ch, n, step_len);
     /* the faders, glided as the sketch's (.08 s) */
-    glide(&g_eout, echo_level(d) * 1.1f, k08, n, &fx.eout, &fx.s_eout);
-    glide(&g_fb, echo_fb(d), k08, n, &fx.fb, &fx.s_fb);
+    {                                    /* Echo throw: full feedback (at least 1), 1.8 x in, at least 0.9 out */
+        float lv = echo_level(d), fb = echo_fb(d);
+        if (gfx[FX_THROW]) {
+            lv = fm_maxf(lv, 0.9f);
+            fb = fm_maxf(fb, 1.0f);
+        }
+        glide(&g_eout, lv * 1.1f, k08, n, &fx.eout, &fx.s_eout);
+        glide(&g_fb, fb, k08, n, &fx.fb, &fx.s_fb);
+        glide(&g_ein, gfx[FX_THROW] ? 1.8f : 1.0f, k08, n, &fx.ein, &fx.s_ein);
+    }
+    {                                    /* Filter dive: 170 Hz in 0.4 s held, 20 kHz in 1.1 s let go */
+        float to = gfx[FX_DIVE] ? 170.0f : 20000.0f, k = tau_k(gfx[FX_DIVE] ? 0.4f : 1.1f), h0 = dv_hz;
+        dv_hz += (to - dv_hz) * fm_minf(k * (float)n, 1.0f);
+        fx.dg = tanw(h0);
+        fx.s_dg = (tanw(dv_hz) - fx.dg) / (float)n;
+    }
+    fx.sd = step_len;
+    fx.slicer = gfx[FX_SLICER];
     glide(&g_drv, echo_drive(d), k08, n, &fx.drv, &fx.s_drv);
     glide(&g_rv, fm_clampf(c.space, 0.0f, 100.0f) * 0.007f, k08, n, &fx.rv, &fx.s_rv);
     glide(&g_hiss, hiss_gain(c.hiss), k08, n, &fx.hiss, &fx.s_hiss);
@@ -833,6 +971,8 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     fx.gain = gain;
     fx.limited = 0;
     PLAT_FAR(fx_run)(lr, n);
+    sl_rem = fx.sl_rem;                  /* (stopped, it runs on by itself) */
+    sl_st = fx.sl_st;
     if (fx.bad) {
         fd_bad += fx.bad;
         fx.bad = 0;
