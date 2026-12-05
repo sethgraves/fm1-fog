@@ -180,6 +180,20 @@ int main(int argc, char **argv)
         fd_cfg.dub = 40;
         run(1, 0, 0);
         bad0 = fd_bad;
+        /* Slow stutter loops the beat from the last stab on: pressed long after it, still the chord */
+        {
+            double r;
+            fd_cfg.run = 0;
+            fd_pick(1);
+            run(2, 0, 0);
+            fd_fx(FX_SLOW, 1);
+            run(0.2, 0, 0);
+            r = run(2, 0, 0);
+            fd_fx(FX_SLOW, 0);
+            run(1, 0, 0);
+            printf("slow stutter 2 s after a stab: rms %.4f\n", r);
+            if (r < 0.005) fails++;
+        }
         fd_fx(FX_LOSSY, 1);
         run(2, 0, 0);                    /* silence through Lossy */
         fd_pick(2);
@@ -259,7 +273,7 @@ int main(int argc, char **argv)
         fd_fx(FX_THROW, 0);
         run(3, f, &pk);
         printf("throw: rms %.3f against %.3f before\n", b, a);
-        if (b < a * 1.5 || b > a * 4.0) fails++;   /* the throw: overkill, about 7 dB over */
+        if (b < a * 1.2 || b > a * 2.5) fails++;   /* the throw: about ECHO's top, a touch over */
         top0 = 20 * log10(dv_hz);
         fd_fx(FX_DIVE, 1);
         run(3, f, &pk);                  /* (the sketch's glide: 0.4 s to 37 %, so about 3 s to the bottom) */

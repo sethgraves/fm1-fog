@@ -135,6 +135,7 @@ typedef struct {
 } vc_t;
 static vc_t vc[NV];
 static uint32_t s_born;
+static int32_t p_stab_at = -1;           /* this block: where a stab starts (the last one), -1: none (Slow stutter) */
 static const uint8_t PENTA[5] = {0, 3, 5, 7, 10};
 
 static void stab(uint32_t at, int degree, const fd_cfg_t *c)
@@ -178,6 +179,7 @@ static void stab(uint32_t at, int degree, const fd_cfg_t *c)
     v->f.a = v->f.b = 0.0f;
     v->on = 1;
     fd_stabs++;
+    p_stab_at = (int32_t)at;             /* Slow stutter's memory starts again there */
 }
 
 static float vc_cut(const vc_t *v, uint32_t age)   /* the sweep: exponential from the top to its end, then held */
@@ -339,7 +341,9 @@ static void step_at(uint32_t at, const fd_cfg_t *c)
 /* The sketch's first glitch unit (Glitch with loop ['slow'], drop, lossy; release 0.6 s). It sits on the chord before
  * the echo and the reverb, so the tails smear what it does. Each fades in while its key is held and back out when
  * let go, and they stack.
- *   Slow stutter: the last beat again at half speed (an octave down, twice as long), soft 3000-sample fades
+ *   Slow stutter: a beat at half speed (an octave down, twice as long), soft 3000-sample fades. The beat from the last
+ *                 stab on, not the last beat before the press as the sketch's: the pattern plays one stab a bar, so
+ *                 the beat before a press was most often a fading tail or silence, a dark rumble at half speed
  *   Lossy: a starved low-bitrate stream. A 512-point FFT every 256 samples: the quiet bins dropped (under 7 % of the
  *          loudest), everything over about 4.2 kHz dropped, what's left quantized (steps of 14 % of the loudest),
  *          12 % of bins dropped at random; then a light bit crush (steps of 1/20). Not added static
@@ -347,8 +351,8 @@ static void step_at(uint32_t at, const fd_cfg_t *c)
 static uint8_t gfx[FX_N];                /* the effects held (fd_fx) */
 #define PN 32768u                        /* the loops' memory: a beat at 90 bpm is 29400 samples */
 #define PS 8192.0f
-static int16_t pring[PN] FD_POOL;
-static uint32_t pw;
+static int16_t pring[PN] FD_POOL;        /* the dry chord from the last stab on (up to 0.74 s) */
+static uint32_t pw;                      /* how much of it is recorded */
 static struct {
     uint32_t len, start, fade;
     float pos, rate;
@@ -461,7 +465,7 @@ static void ploop_pick(float sd)         /* Slow stutter pressed or let go */
         if (len > PN - 8u)
             len = PN - 8u;
         ploop.len = len;
-        ploop.start = (pw - len) & (PN - 1u);
+        ploop.start = 0;                 /* from the last stab (its beat still recording if it was just now) */
         ploop.pos = 0.0f;
         ploop.rate = 0.5f;
         ploop.fade = 3000u;
@@ -479,8 +483,10 @@ static void pre_run(float *x, uint32_t n, float sd)
     uint32_t i;
     if (!ploop.on && !gfx[FX_LOSSY] && l_cm <= 0.0f && !gfx[FX_DROP] && d_gate >= 0.9999f) {
         for (i = 0; i < n; i++) {        /* nothing playing: keep the memories filled */
-            pring[pw] = (int16_t)(f_clamp(x[i], -3.99f, 3.99f) * PS);
-            pw = (pw + 1u) & (PN - 1u);
+            if ((int32_t)i == p_stab_at)
+                pw = 0;
+            if (pw < PN)
+                pring[pw++] = (int16_t)(f_clamp(x[i], -3.99f, 3.99f) * PS);
             l_hist[l_fi] = x[i];
             l_fi = (l_fi + 1u) % FN;
             l_acc[l_ap] = 0.0f;
@@ -492,11 +498,12 @@ static void pre_run(float *x, uint32_t n, float sd)
         float v = x[i], lt;
         if (!f_ok(v))
             v = 0.0f;
-        /* the loop's memory stops while a loop plays: it plays the beat from before the press */
-        if (!ploop.on) {
-            pring[pw] = (int16_t)(f_clamp(v, -3.99f, 3.99f) * PS);
-            pw = (pw + 1u) & (PN - 1u);
-        }
+        /* the memory: from each stab on, but a playing loop's beat is kept (still recorded to its end: the half-speed
+         * reading never catches up with it) */
+        if ((int32_t)i == p_stab_at && !ploop.on)
+            pw = 0;
+        if (pw < PN && (!ploop.on || pw < ploop.len))
+            pring[pw++] = (int16_t)(f_clamp(v, -3.99f, 3.99f) * PS);
         /* Slow stutter */
         lt = ploop_on ? 1.0f : 0.0f;
         plm += lt > plm ? fm_minf(fin, lt - plm) : -fm_minf(fout, plm - lt);
@@ -925,13 +932,15 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
             PLAT_FAR(vc_run)(v, b_ch, n);
         }
     pre_run(b_ch, n, step_len);
+    p_stab_at = -1;
     /* the faders, glided as the sketch's (.08 s) */
     {   /* Echo throw: instant overkill (Chase Bliss Thermae's left switch held, Death By Audio style): in 5 ms the loop
-         * past where ECHO's top takes it (feedback 1.15, the drive 6 x), 2 x in, at least 0.9 out, and the leveler
-         * 6 dB more room. Let go, it eases back (.08 s) and the tail decays as ECHO says */
+         * past where ECHO's top takes it (feedback 1.15, the drive 6 x), 2 x in, out at 0.5, the leveler 1.5 dB
+         * more room and quicker: about ECHO's top, a touch over (it was 4 dB louder: too loud). Let go, it eases back (.08 s) and the tail decays as ECHO says */
         float lv = echo_level(d), fb = echo_fb(d), dr = echo_drive(d), k = k08;
         if (gfx[FX_THROW]) {
-            lv = fm_maxf(lv, 0.9f);
+            lv = 0.5f;                   /* (lower than the knob's 1: the overkill is in the drive; the leveler
+                                          * can't catch the first instant, so the level starts where it settles) */
             fb = fm_maxf(fb, 1.15f);
             dr = 6.0f;
             k = tau_k(0.005f);
@@ -961,10 +970,10 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     fx.damp = 1.0f - fm_exp2f(-6.2831853f * 1.442695f * 3600.0f / FD_SR);
     {                                    /* the echo's leveler (above) */
         float x = 3.0103f * fm_log2f(fm_maxf(el_env, 1e-9f)), to = 1.0f, k;
-        float t = EL_T_DB + (gfx[FX_THROW] ? 6.0f : 0.0f);   /* Echo throw: 6 dB more room */
+        float t = EL_T_DB + (gfx[FX_THROW] ? 1.5f : 0.0f);   /* Echo throw: a little more room */
         if (x > t)
             to = fm_db2lin((1.0f / EL_RATIO - 1.0f) * (x - t));
-        k = fm_minf(1.0f, (float)n / ((to < el_g ? 0.02f : 0.3f) * FD_SR));
+        k = fm_minf(1.0f, (float)n / ((to < el_g ? (gfx[FX_THROW] ? 0.004f : 0.02f) : 0.3f) * FD_SR));
         fx.eg = el_g;
         el_g += (to - el_g) * k;
         fx.s_eg = (el_g - fx.eg) / (float)n;
