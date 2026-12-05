@@ -559,9 +559,15 @@ static float b_ch[FD_MAXN];
 static svf_t hs[2], cr[2];
 static float g_eout, g_fb, g_drv, g_rv, g_hiss, g_crk;   /* glided (setTargetAtTime .08 s) */
 static float cmp_env, cmp_g = 1.0f, lim_env, gain_now;
+/* the echo's leveler: on what comes out of the echo only (not inside its loop, so it still spirals and distorts as
+ * tuned), its level averaged over 100 ms and held near where the echo sits at the power-on setting. Over that it
+ * comes down 6 : 1 (the danger zone was 12 dB louder than power-on; now about 4). Down in 20 ms, back up in 300 */
+#define EL_T_DB (-17.0f)                 /* where it starts: the echo's output level, in dB (tests/fog_test.c) */
+#define EL_RATIO 6.0f
+static float el_env, el_g = 1.0f;
 static struct {                          /* what the effects need, worked out once a block */
     float eout, s_eout, fb, s_fb, drv, s_drv, rv, s_rv, hiss, s_hiss, crk, s_crk;
-    float ed_to, ed_k, cg, s_cg, gain;
+    float ed_to, ed_k, cg, s_cg, gain, eg, s_eg;
     float g_hp, g_lp, g_bp, g_ch, damp;
     float pk, epk;
     uint32_t bad;
@@ -685,6 +691,9 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
         }
         eo = y * fx.eout;
         fx.eout += fx.s_eout;
+        el_env += (eo * eo - el_env) * 0.000227f;   /* 100 ms */
+        eo *= fx.eg;
+        fx.eg += fx.s_eg;
         /* the reverb: the chord and the echo in */
         room((x + eo) * fx.rv, RV_FB, fx.damp, &wl, &wr);
         fx.rv += fx.s_rv;
@@ -808,6 +817,15 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     fx.g_bp = tanw(5200.0f);
     fx.g_ch = tanw(1200.0f);
     fx.damp = 1.0f - fm_exp2f(-6.2831853f * 1.442695f * 3600.0f / FD_SR);
+    {                                    /* the echo's leveler (above) */
+        float x = 3.0103f * fm_log2f(fm_maxf(el_env, 1e-9f)), to = 1.0f, k;
+        if (x > EL_T_DB)
+            to = fm_db2lin((1.0f / EL_RATIO - 1.0f) * (x - EL_T_DB));
+        k = fm_minf(1.0f, (float)n / ((to < el_g ? 0.02f : 0.3f) * FD_SR));
+        fx.eg = el_g;
+        el_g += (to - el_g) * k;
+        fx.s_eg = (el_g - fx.eg) / (float)n;
+    }
     cg_to = comp_gain(cmp_env);
     fx.s_cg = (cg_to - cmp_g) / (float)n;
     fx.cg = cmp_g;

@@ -149,14 +149,23 @@ int main(int argc, char **argv)
         run(4, f, &pk);
         fd_cfg.dub = 62;
         run(4, f, &pk);
+        float ep_in, ep_out;
         fd_cfg.dub = 100;
-        a = run(8, f, &pk);
+        run(4, f, &pk);
+        fd_echo_peak = 0;
+        a = run(4, f, &pk);
+        ep_in = fd_echo_peak;
         fd_cfg.dub = 70;
         fd_cfg.run = 0;
         run(6, f, &pk);
+        fd_echo_peak = 0;
         b = run(2, f, &pk);
-        printf("spiral: rms in it %.3f, 6 s after pulling back %.4f, peak %.3f, bad %u\n", a, b, pk, fd_bad);
-        if (b > a * 0.6 || fd_bad) fails++;
+        ep_out = fd_echo_peak;
+        /* the leveler holds the level near power-on's, so the test is the loop itself: slammed into the saturator
+         * (0.576) in the danger zone, off it once pulled back */
+        printf("spiral: rms in it %.3f, after pulling back %.4f; the loop's peak in it %.3f, after %.3f; bad %u\n", a,
+               b, ep_in, ep_out, fd_bad);
+        if (ep_in < 0.55f || ep_out > 0.5f || fd_bad) fails++;
     }
     wav_close(f);
     /* 5. the glitches before the echo. Lossy held through silence (the sketch's jam), then through stabs; each held
