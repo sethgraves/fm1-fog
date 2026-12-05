@@ -44,6 +44,14 @@ release LFO
 expect wob_tone 40
 wait 6000
 shot wobble.png
+# HISS on PRESET, and its wobble with LFO held
+turn PRESET -5
+expect hiss 30
+press LFO
+turn PRESET 15
+release LFO
+expect wob_hiss 30
+expect hiss 30
 # the key: ALGORITHM
 turn ALGO 1
 expect key 10

@@ -21,6 +21,7 @@ its sound, figure for figure.
 | K1 to K4 | LENGTH (short stab to longer swell), TONE (dark to bright), ECHO, HITS (how many extra stabs) |
 | GLO held, K1 to K4 | SPACE (reverb), HISS (hiss and crackle), TEMPO (90 to 128 bpm), WOBBLE (how fast every wobble moves) |
 | LFO held, a knob | that knob's wobble depth instead of its value (LENGTH to HISS; 0 is still). Each wobbles out of step with the others |
+| PRESET (by the screen) | HISS on its own knob, to ride any time (LFO held: its wobble) |
 | ALGORITHM | key (minor pentatonic on any root) |
 | MASTER | volume |
 | PLAY | the pattern on and off (the keys still play stabs, the echo rings on) |

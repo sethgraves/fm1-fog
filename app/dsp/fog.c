@@ -235,6 +235,13 @@ static uint32_t ew;
 static float ed = 0.0f, wow_ph, flt_ph;
 static svf_t ehp, elp;
 
+/* the hiss's level: squared, so it fades in from nothing and breathes with the wobble; at the default 40 it sits
+ * 6 dB under the sketch's (too much on the FM-1), at 100 a little over the sketch's top */
+static float hiss_gain(float h)
+{
+    h = fm_clampf(h, 0.0f, 100.0f) * 0.01f;
+    return h * h * 0.044f;
+}
 static float echo_level(float x) { return fm_minf(1.0f, x / 50.0f); }
 static float echo_fb(float x)
 {
@@ -354,7 +361,7 @@ void fd_init(void)
     g_fb = echo_fb(fd_cfg.dub);
     g_drv = echo_drive(fd_cfg.dub);
     g_rv = fd_cfg.space * 0.007f;
-    g_hiss = fd_cfg.hiss * 0.00035f;
+    g_hiss = hiss_gain(fd_cfg.hiss);
     g_crk = fd_cfg.hiss * 0.005f;
     c_next = 0.05f * FD_SR;
     c_run = 0;
@@ -563,7 +570,7 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     glide(&g_fb, echo_fb(d), k08, n, &fx.fb, &fx.s_fb);
     glide(&g_drv, echo_drive(d), k08, n, &fx.drv, &fx.s_drv);
     glide(&g_rv, fm_clampf(c.space, 0.0f, 100.0f) * 0.007f, k08, n, &fx.rv, &fx.s_rv);
-    glide(&g_hiss, fm_clampf(c.hiss, 0.0f, 100.0f) * 0.00035f, k08, n, &fx.hiss, &fx.s_hiss);
+    glide(&g_hiss, hiss_gain(c.hiss), k08, n, &fx.hiss, &fx.s_hiss);
     glide(&g_crk, fm_clampf(c.hiss, 0.0f, 100.0f) * 0.005f, k08, n, &fx.crk, &fx.s_crk);
     fx.ed_to = step_len * 3.0f;          /* a dotted eighth */
     fx.ed_k = k08;

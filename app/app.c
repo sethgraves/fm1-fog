@@ -8,6 +8,7 @@
  *
  *   K1 LENGTH  K2 TONE  K3 ECHO  K4 HITS;  GLO held: K1 SPACE  K2 HISS  K3 TEMPO  K4 WOBBLE (its speed)
  *   LFO held + a knob: that knob's wobble depth instead of its value (0: still)
+ *   PRESET (the knob by the screen) HISS, any time (also GLO + K2)
  *   ALGORITHM key  MASTER volume  PLAY the pattern on / off  SEQ the next chord from the next bar  SAVE power-on sound
  *   HOME (for testing): the busiest moment's CPU since the last press, and any dropouts
  *
@@ -358,6 +359,8 @@ static void input(void)
         app_say("KEY", NN[set.key]);
         ui.redraw_keys = 1;
     }
+    if ((d = plat_enc(EN_PRESET)) != 0)   /* HISS on its own knob, to ride; LFO held: its wobble */
+        knob_turn(P_HISS, d);
     for (k = 0; k < 4; k++)
         if ((d = plat_enc((int)(EN_K1 + k))) != 0)
             knob_turn(LAYER[ui.glo][k], d);
@@ -556,6 +559,10 @@ int app_expect(const char *what, int *got)
         *got = set.v[P_ECHO];
     else if (!strcmp(what, "tempo"))
         *got = set.v[P_TEMPO];
+    else if (!strcmp(what, "hiss"))
+        *got = set.v[P_HISS];
+    else if (!strcmp(what, "wob_hiss"))
+        *got = set.wob[P_HISS];
     else if (!strcmp(what, "space"))
         *got = set.v[P_SPACE];
     else if (!strcmp(what, "wob_tone"))
