@@ -1,0 +1,37 @@
+# Fog dub: the device firmware, built on GitHub by the shared FM-1 builder (zvenson/fm1-build), as JAZZBIENT's is.
+# Runs on every push to main, or from Actions ("Run workflow"). The .fwsc is in the run's "packages" artifact.
+name: Fog dub firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['main']
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      sdk: true
+      tests-block: true
+      build: |
+        set -euo pipefail
+        sudo apt-get install -y -qq libfribidi0
+        python3 -c "from PIL import features; assert features.check('raqm'), 'Pillow without raqm'"
+        python3 base/tools/build.py app
+        mkdir -p build/out
+        cp app/build/fog.fwsc build/out/
+      test: |
+        set -euo pipefail
+        python3 base/tools/build.py app --host
+        mkdir -p build/host-run
+        app/build/host/fog_host app/tests/basic.txt build/host-run
+        cc -O2 -DPLAT_HOST -I base/include -I app/dsp app/tests/fog_test.c -lm -o build/fog_test
+        build/fog_test build/host-run
+      packages: build/out/*

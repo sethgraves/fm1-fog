@@ -1,0 +1,33 @@
+# A minute of riding it, for listening: the power-on sound, then tone, length, a chord pick, and the echo up into the
+# danger zone and back. app/build/host/fog_host app/tests/demo.txt DIR writes DIR/demo.wav
+wait 400
+master 3400
+wav demo.wav
+wait 16000
+turn K2 6
+wait 2500
+turn K2 6
+wait 2500
+turn K1 10
+wait 4000
+key 6 down
+wait 30
+key 6 up
+wait 5000
+turn K3 6
+wait 3000
+turn K3 6
+wait 2500
+turn K3 5
+wait 5000
+turn K3 -14
+wait 6000
+turn K2 -12
+turn K1 -10
+wait 4000
+key 0 down
+wait 30
+key 0 up
+wait 6000
+expect bad 0
+wavstop

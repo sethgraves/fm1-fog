@@ -1,0 +1,19 @@
+# Fog dub's build settings (fm1-base tools/build.py). Working name.
+name = "FOG"                   # APP_NAME is in app.h; this names the build's files
+id_prefix = "FM-1_59"          # package identity: dev FM-1_5900, releases FM-1_59XXYYZZ
+usb_manufacturer = "FOG DUB"
+usb_product = "FOG DUB FM-1"
+ble = false                    # no radio
+include = ["dsp"]
+o2 = ["dsp/fog.c"]             # the engine, at -O2
+words = "words.tsv"
+tagline = "Ambient dub you play like a dub engineer: ride the chord's length, tone and echo."
+repo = "https://github.com/sethgraves/fm1-fog"
+licence = "MPL-2.0"
+credits = "Built on fm1-base by Charles Vestal and felucca-bsp, from Felucca by Leo Kuroshita (Hugelton Instruments)."
+author = "Seth Graves"
+description = "Ambient dub for the FM-1, after Vladislav Delay, Markus Guentner and Triola: a pentatonic chord soaked in tape echo, hiss and crackle, played by riding its length, tone and echo. The top of the echo spirals into distortion."
+tags = ["synth", "ambient"]
+install = ""
+site = ""
+screenshot = "docs/img/screen-playing.png"

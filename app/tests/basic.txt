@@ -1,0 +1,65 @@
+# Fog dub in the host simulator: python3 base/tools/build.py app --host, then
+#   app/build/host/fog_host app/tests/basic.txt app/build/host
+wait 600
+expect key 9
+expect run 1
+expect echo 62
+expect tempo 107
+shot boot.png
+wav power_on.wav
+wait 12000
+expect bad 0
+shot playing.png
+# B3 (key 6): A minor, B is nearest C: chord 2
+key 6 down
+wait 30
+key 6 up
+wait 100
+expect deg 1
+# F3 (key 0): F is nearest E (a tie with G goes low): chord 4
+key 0 down
+wait 30
+key 0 up
+wait 100
+expect deg 3
+# the knobs: ECHO into the danger zone and back
+turn K3 15
+expect echo 92
+wait 6000
+turn K3 -11
+expect echo 70
+wait 4000
+expect bad 0
+# GLO layer: SPACE and TEMPO
+press GLO
+turn K1 5
+turn K3 -7
+release GLO
+expect space 55
+expect tempo 100
+# LFO held: TONE's wobble depth, not its value
+press LFO
+turn K2 20
+release LFO
+expect wob_tone 40
+wait 6000
+shot wobble.png
+# the key: ALGORITHM
+turn ALGO 1
+expect key 10
+# PLAY stops the pattern; keys still play
+tap PLAY
+expect run 0
+wait 3000
+key 3 down
+wait 30
+key 3 up
+wait 3000
+tap PLAY
+expect run 1
+wait 3000
+expect bad 0
+expect dirty 1
+tap SAVE
+expect dirty 0
+wavstop
