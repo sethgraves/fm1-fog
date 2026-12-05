@@ -62,6 +62,27 @@ release GLO
 release LFO
 expect wob_hiss 10
 wait 3000
+# the glitch keys before the echo: D4 Slow stutter (key 9) held, with D5 (key 21) too, then F4 Lossy (12) and G4
+# Dropout (14) stacked; all let go
+key 9 down
+key 21 down
+expect fx_slow 2
+wait 2000
+key 12 down
+key 14 down
+wait 3000
+key 9 up
+key 21 up
+key 12 up
+key 14 up
+wait 100
+expect fx_slow 0
+wait 2000
+expect bad 0
+# the ones not built yet just say so
+key 7 down
+wait 50
+key 7 up
 # the key: ALGORITHM
 turn ALGO 1
 expect key 10

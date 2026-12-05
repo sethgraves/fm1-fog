@@ -4,7 +4,8 @@
  *
  * The chord keeps going on its own; you play it by riding its length, tone and echo, like a dub engineer.
  *   F3 .. B3         pick the chord: the nearest note of the minor pentatonic, with a stab now
- *   C4 and up        (the glitch keys: next)
+ *   C4 and up        the glitch keys, held: C Stutter, D Slow stutter, E Reverse, F Lossy, G Dropout, A Echo throw,
+ *                    B Filter dive, C# Slicer (every octave). Built so far: Slow stutter, Lossy, Dropout
  *
  *   K1 LENGTH  K2 TONE  K3 ECHO  K4 HITS;  GLO held: K1 SPACE  K2 HISS  K3 TEMPO  K4 WOBBLE (its speed)
  *   LFO held + a knob: that knob's wobble depth instead of its value (0: still)
@@ -210,16 +211,40 @@ static int key_degree(int note)
     return best;
 }
 
+/* middle C and up: the glitch keys, by note in every octave (the sketch's): the white keys C D E F G A B Stutter,
+ * Slow stutter, Reverse, Lossy, Dropout, Echo throw, Filter dive; C# Slicer. Held to play, let go to snap back */
+static const int8_t GLITCH[12] = {FX_STUTTER, FX_SLICER, FX_SLOW, -1, FX_REVERSE, FX_LOSSY, -1, FX_DROP, -1, FX_THROW, -1,
+                                  FX_DIVE};
+static const char *const FX_NAME[FX_N] = {"STUTTER", "SLOW STUTTER", "REVERSE", "LOSSY", "DROPOUT", "ECHO THROW",
+                                          "FILTER DIVE", "SLICER"};
+static const uint8_t FX_READY[FX_N] = {0, 1, 0, 1, 1, 0, 0, 0};   /* built so far: the ones before the echo */
+static uint8_t fx_held[FX_N];            /* how many of its keys are down */
+
 static void key_down(uint32_t k)
 {
     int n = 53 + (int)k;
     if (n < 60) {                        /* below middle C: the chord */
         fd_pick(key_degree(n));
         ui.redraw = ui.redraw_keys = 1;
+        return;
     }
-    /* middle C and up: the glitch keys (next) */
+    {
+        int fx = GLITCH[n % 12];
+        if (fx < 0)
+            return;
+        if (fx_held[fx]++ == 0)
+            fd_fx(fx, 1);
+        app_say(FX_NAME[fx], FX_READY[fx] ? "" : "NEXT BUILD");
+    }
 }
-static void key_up(uint32_t k) { (void)k; }
+static void key_up(uint32_t k)
+{
+    int n = 53 + (int)k, fx;
+    if (n < 60 || (fx = GLITCH[n % 12]) < 0)
+        return;
+    if (fx_held[fx] && --fx_held[fx] == 0)
+        fd_fx(fx, 0);
+}
 
 static void knob_turn(int p, int32_t d)
 {
@@ -572,6 +597,8 @@ int app_expect(const char *what, int *got)
         *got = (int)fd_bad;
     else if (!strcmp(what, "limited"))
         *got = (int)fd_limited;
+    else if (!strcmp(what, "fx_slow"))
+        *got = fx_held[FX_SLOW];
     else if (!strcmp(what, "voices"))
         *got = fd_voices;
     else

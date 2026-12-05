@@ -159,6 +159,61 @@ int main(int argc, char **argv)
         if (b > a * 0.6 || fd_bad) fails++;
     }
     wav_close(f);
+    /* 5. the glitches before the echo. Lossy held through silence (the sketch's jam), then through stabs; each held
+     *    and let go; all three stacked; and they must let go cleanly */
+    {
+        double a, b;
+        uint32_t bad0;
+        fd_init();
+        memset(ebuf, 0, sizeof ebuf);
+        fd_cfg.run = 0;
+        fd_cfg.hiss = 0;
+        fd_cfg.dub = 40;
+        run(1, 0, 0);
+        bad0 = fd_bad;
+        fd_fx(FX_LOSSY, 1);
+        run(2, 0, 0);                    /* silence through Lossy */
+        fd_pick(2);
+        a = run(2, 0, 0);
+        fd_fx(FX_LOSSY, 0);
+        printf("lossy through silence then a stab: rms %.4f, bad %u\n", a, fd_bad - bad0);
+        if (fd_bad != bad0 || a < 0.001) fails++;
+        fd_cfg.run = 1;
+        fd_cfg.hiss = 40;
+        fd_cfg.dub = 62;
+        snprintf(p, sizeof p, "%s/glitch_pre.wav", dir);
+        f = wav_open(p);
+        pk = 0;
+        run(6, f, &pk);
+        fd_fx(FX_SLOW, 1);
+        run(4, f, &pk);
+        fd_fx(FX_SLOW, 0);
+        run(3, f, &pk);
+        fd_fx(FX_LOSSY, 1);
+        run(4, f, &pk);
+        fd_fx(FX_LOSSY, 0);
+        run(3, f, &pk);
+        fd_fx(FX_DROP, 1);
+        run(4, f, &pk);
+        fd_fx(FX_DROP, 0);
+        run(3, f, &pk);
+        fd_fx(FX_SLOW, 1);
+        fd_fx(FX_LOSSY, 1);
+        fd_fx(FX_DROP, 1);
+        b = run(5, f, &pk);
+        fd_fx(FX_SLOW, 0);
+        fd_fx(FX_LOSSY, 0);
+        fd_fx(FX_DROP, 0);
+        run(4, f, &pk);
+        wav_close(f);
+        printf("glitches: all three stacked rms %.3f, peak %.3f, bad %u\n", b, pk, fd_bad);
+        if (fd_bad || b < 0.005) fails++;
+        /* let go: nothing left on */
+        if (ploop.on || l_cm > 0.0f || d_gate < 0.999f) {
+            printf("a glitch stuck on\n");
+            fails++;
+        }
+    }
     printf(fails ? "FAILED %d\n" : "ok\n", fails);
     return fails != 0;
 }

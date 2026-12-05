@@ -14,7 +14,7 @@ its sound, figure for figure.
 | Keys | |
 | --- | --- |
 | F3 to B3 | pick the chord: the nearest note of the minor pentatonic, with a stab right away. The screen shows which chord each key gives |
-| C4 and up | the glitch keys (next) |
+| C4 and up | the glitch keys, held to play, let go to snap back, and they stack (every octave): C Stutter, D Slow stutter, E Reverse, F Lossy, G Dropout, A Echo throw, B Filter dive, C# Slicer. Built so far: Slow stutter, Lossy and Dropout (before the echo, so the tails smear them) |
 
 | Control | |
 | --- | --- |
@@ -49,7 +49,7 @@ On a computer, without an FM-1:
 ## Roadmap
 
 - v1 core (this): chord, pattern, tape echo, reverb, hiss and crackle, compressor; knobs, wobble, chord keys
-- next: the glitch keys. Before the echo: Slow stutter, Lossy, Dropout. After it: Stutter, Reverse, Slicer, Echo
-  throw, Filter dive
+- glitch keys before the echo (this): Slow stutter, Lossy, Dropout
+- next: the glitch keys after the echo: Stutter, Reverse, Slicer, Echo throw, Filter dive
 - v2: internet radio from FM-1 RADIO as the fog bed
 - to revisit: make it playable like JAZZBIENT, with pads played from the keys over the dub chord

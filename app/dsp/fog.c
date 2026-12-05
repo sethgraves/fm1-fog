@@ -97,7 +97,7 @@ FDI void svf(svf_t *s, float x, float g, float k, float *lo, float *bp)
 #define K_3DB 0.7071f
 
 /* ---------------------------------------------------------- the queue --- */
-enum { EV_PICK = 1, EV_NEXT };
+enum { EV_PICK = 1, EV_NEXT, EV_FX };
 typedef struct { uint8_t type, deg; } ev_t;
 #define NQ 16u
 static ev_t q[NQ];
@@ -112,6 +112,11 @@ static void q_put(uint8_t type, uint8_t deg)
 }
 void fd_pick(int degree) { q_put(EV_PICK, (uint8_t)(degree < 0 ? 0 : degree > 4 ? 4 : degree)); }
 void fd_next(void) { q_put(EV_NEXT, 0); }
+void fd_fx(int fx, int on)
+{
+    if (fx >= 0 && fx < FX_N)
+        q_put(EV_FX, (uint8_t)(fx | (on ? 0x80 : 0)));
+}
 
 /* ---------------------------------------------------------- the stabs --- */
 /* the sketch's stab(): four notes, two saws each (-7 and +6 cents), one resonant low-pass (Q 3 dB) sweeping from
@@ -329,6 +334,223 @@ static void step_at(uint32_t at, const fd_cfg_t *c)
         c_bar++;
 }
 
+
+/* ------------------------------------------------- the glitches, before the echo --- */
+/* The sketch's first glitch unit (Glitch with loop ['slow'], drop, lossy; release 0.6 s). It sits on the chord before
+ * the echo and the reverb, so the tails smear what it does. Each fades in while its key is held and back out when
+ * let go, and they stack.
+ *   Slow stutter: the last beat again at half speed (an octave down, twice as long), soft 3000-sample fades
+ *   Lossy: a starved low-bitrate stream. A 512-point FFT every 256 samples: the quiet bins dropped (under 7 % of the
+ *          loudest), everything over about 4.2 kHz dropped, what's left quantized (steps of 14 % of the loudest),
+ *          12 % of bins dropped at random; then a light bit crush (steps of 1/20). Not added static
+ *   Dropout: soft, ragged gaps in time, an eighth at a time (45 % of them nearly silent) */
+static uint8_t gfx[FX_N];                /* the effects held (fd_fx) */
+#define PN 32768u                        /* the loops' memory: a beat at 90 bpm is 29400 samples */
+#define PS 8192.0f
+static int16_t pring[PN] FD_POOL;
+static uint32_t pw;
+static struct {
+    uint32_t len, start, fade;
+    float pos, rate;
+    uint8_t on;                          /* a loop picked (it plays until its fade is out) */
+} ploop;
+static uint8_t ploop_on;                 /* its key held */
+static float plm;                        /* the loop's fade, 0..1 */
+
+#define FN 512u
+#define HOP 256u
+static float l_hist[FN] FD_POOL, l_acc[2u * FN] FD_POOL, l_re[FN] FD_POOL, l_im[FN] FD_POOL;
+static float l_win[FN] FD_POOL, l_cos[FN / 2u] FD_POOL, l_sin[FN / 2u] FD_POOL;
+static uint32_t l_fi, l_cnt, l_ap, l_cut;
+static float l_cm;                       /* Lossy's fade */
+static float d_gate = 1.0f, d_gt = 1.0f; /* Dropout */
+static int32_t d_gn;
+
+static void lossy_init(void)
+{
+    uint32_t k;
+    for (k = 0; k < FN; k++)             /* the square root of a Hann window: analysis and synthesis */
+        l_win[k] = fm_sqrtf(0.5f - 0.5f * fm_cosf(6.2831853f * (float)k / (float)FN));
+    for (k = 0; k < FN / 2u; k++) {
+        l_cos[k] = fm_cosf(6.2831853f * (float)k / (float)FN);
+        l_sin[k] = fm_sinf(6.2831853f * (float)k / (float)FN);
+    }
+    l_cut = (uint32_t)(4200.0f / (FD_SR / (float)FN));
+}
+
+static void fft(float *re, float *im, int inv)   /* radix 2, in place; the inverse scaled by 1/N */
+{
+    uint32_t i, j = 0, len, k, b;
+    for (i = 1; i < FN; i++) {
+        for (b = FN >> 1; j & b; b >>= 1)
+            j ^= b;
+        j ^= b;
+        if (i < j) {
+            float t = re[i];
+            re[i] = re[j];
+            re[j] = t;
+            t = im[i];
+            im[i] = im[j];
+            im[j] = t;
+        }
+    }
+    for (len = 2; len <= FN; len <<= 1) {
+        uint32_t half = len >> 1, st = FN / len;
+        for (i = 0; i < FN; i += len)
+            for (k = 0; k < half; k++) {
+                float wr = l_cos[k * st], wi = inv ? l_sin[k * st] : -l_sin[k * st];
+                uint32_t a = i + k, c = a + half;
+                float vr = re[c] * wr - im[c] * wi, vi = re[c] * wi + im[c] * wr;
+                re[c] = re[a] - vr;
+                im[c] = im[a] - vi;
+                re[a] += vr;
+                im[a] += vi;
+            }
+    }
+    if (inv)
+        for (i = 0; i < FN; i++) {
+            re[i] *= 1.0f / (float)FN;
+            im[i] *= 1.0f / (float)FN;
+        }
+}
+
+static void lossy_frame(void)
+{
+    uint32_t k, half = FN / 2u;
+    float mx = 0.0f, step;
+    for (k = 0; k < FN; k++) {
+        l_re[k] = l_hist[(l_fi + k) % FN] * l_win[k];
+        l_im[k] = 0.0f;
+    }
+    fft(l_re, l_im, 0);
+    for (k = 0; k <= half; k++) {
+        float m = l_re[k] * l_re[k] + l_im[k] * l_im[k];
+        if (m > mx)
+            mx = m;
+    }
+    mx = fm_sqrtf(mx);
+    if (!(mx >= 1e-7f))                  /* a silent frame (or a bad one): nothing added. (The sketch's jam) */
+        return;
+    step = mx * 0.14f;
+    for (k = 0; k <= half; k++) {
+        float m = fm_sqrtf(l_re[k] * l_re[k] + l_im[k] * l_im[k]);
+        if (k > l_cut || m < mx * 0.07f || rndf() < 0.12f) {
+            l_re[k] = l_im[k] = 0.0f;
+        } else {
+            float qm = (float)(int32_t)(m / step + 0.5f) * step, q;
+            if (qm < step)
+                qm = step;
+            q = qm / (m > 0.0f ? m : 1.0f);
+            l_re[k] *= q;
+            l_im[k] *= q;
+        }
+        if (k > 0 && k < half) {
+            l_re[FN - k] = l_re[k];
+            l_im[FN - k] = -l_im[k];
+        }
+    }
+    fft(l_re, l_im, 1);
+    for (k = 0; k < FN; k++)
+        l_acc[(l_ap + k) % (2u * FN)] += l_re[k] * l_win[k];
+}
+
+static void ploop_pick(float sd)         /* Slow stutter pressed or let go */
+{
+    if (gfx[FX_SLOW]) {
+        uint32_t len = (uint32_t)(sd * 4.0f);
+        if (len > PN - 8u)
+            len = PN - 8u;
+        ploop.len = len;
+        ploop.start = (pw - len) & (PN - 1u);
+        ploop.pos = 0.0f;
+        ploop.rate = 0.5f;
+        ploop.fade = 3000u;
+        ploop.on = 1;
+    }
+    ploop_on = gfx[FX_SLOW];
+}
+
+/* on the dry chord, in place. sd: a 16th in samples */
+static void pre_run(float *x, uint32_t n, float sd)
+{
+    const float fin = 1.0f / (0.03f * FD_SR), fout = 1.0f / (0.6f * FD_SR);
+    const float c_in = 1.0f / (0.05f * FD_SR), c_out = 1.0f / (0.2f * FD_SR), gk = 1.0f / (0.02f * FD_SR);
+    int32_t seg = (int32_t)(sd * 2.0f);
+    uint32_t i;
+    if (!ploop.on && !gfx[FX_LOSSY] && l_cm <= 0.0f && !gfx[FX_DROP] && d_gate >= 0.9999f) {
+        for (i = 0; i < n; i++) {        /* nothing playing: keep the memories filled */
+            pring[pw] = (int16_t)(f_clamp(x[i], -3.99f, 3.99f) * PS);
+            pw = (pw + 1u) & (PN - 1u);
+            l_hist[l_fi] = x[i];
+            l_fi = (l_fi + 1u) % FN;
+            l_acc[l_ap] = 0.0f;
+            l_ap = (l_ap + 1u) % (2u * FN);
+        }
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        float v = x[i], lt;
+        if (!f_ok(v))
+            v = 0.0f;
+        /* the loop's memory stops while a loop plays: it plays the beat from before the press */
+        if (!ploop.on) {
+            pring[pw] = (int16_t)(f_clamp(v, -3.99f, 3.99f) * PS);
+            pw = (pw + 1u) & (PN - 1u);
+        }
+        /* Slow stutter */
+        lt = ploop_on ? 1.0f : 0.0f;
+        plm += lt > plm ? fm_minf(fin, lt - plm) : -fm_minf(fout, plm - lt);
+        if (ploop.on && plm > 0.0f) {
+            float p = ploop.pos, w, a, b, f, r;
+            uint32_t ip = (uint32_t)p, ia;
+            w = fm_minf(1.0f, fm_minf(p / (float)ploop.fade, ((float)ploop.len - p) / (float)ploop.fade));
+            f = p - (float)ip;
+            ia = (ploop.start + ip) & (PN - 1u);
+            a = (float)pring[ia];
+            b = (float)pring[(ia + 1u) & (PN - 1u)];
+            r = (a + (b - a) * f) * (1.0f / PS);
+            v = v * (1.0f - plm) + r * w * plm;
+            ploop.pos += ploop.rate;
+            if (ploop.pos >= (float)ploop.len)
+                ploop.pos -= (float)ploop.len;
+        } else if (!ploop_on) {
+            ploop.on = 0;
+        }
+        /* Lossy */
+        lt = gfx[FX_LOSSY] ? 1.0f : 0.0f;
+        l_cm += lt > l_cm ? fm_minf(c_in, lt - l_cm) : -fm_minf(c_out, l_cm - lt);
+        l_hist[l_fi] = v;
+        l_fi = (l_fi + 1u) % FN;
+        if (l_cm > 0.0f) {
+            float wl;
+            if (++l_cnt >= HOP) {
+                l_cnt = 0;
+                lossy_frame();
+            }
+            wl = (float)(int32_t)(l_acc[l_ap] * 20.0f + (l_acc[l_ap] >= 0.0f ? 0.5f : -0.5f)) * 0.05f;
+            v = v * (1.0f - l_cm) + wl * 1.25f * l_cm;
+        }
+        l_acc[l_ap] = 0.0f;
+        l_ap = (l_ap + 1u) % (2u * FN);
+        /* Dropout */
+        if (gfx[FX_DROP]) {
+            if (d_gn-- <= 0) {
+                d_gn = seg;
+                d_gt = rndf() < 0.55f ? 1.0f : 0.05f;
+            }
+        } else {
+            d_gt = 1.0f;
+        }
+        d_gate += (d_gt - d_gate) * gk;
+        v *= d_gate;
+        if (!f_ok(v)) {                  /* never a bad value into the echo */
+            v = 0.0f;
+            fd_bad++;
+        }
+        x[i] = v;
+    }
+}
+
 /* ----------------------------------------------------------- the render --- */
 #define FD_MAXN 256u
 #define LIM_T 0.89f                      /* the limiter: nothing past -1 dB */
@@ -356,6 +578,7 @@ void fd_init(void)
         rv_line[i] = rv_line[i - 1] + RV_LEN[i - 1];
     for (i = 0; i < (int)EN; i++)
         ebuf[i] = 0;
+    lossy_init();
     ed = 3.0f * 15.0f / fm_clampf(fd_cfg.tempo, 60.0f, 200.0f) * FD_SR;
     g_eout = echo_level(fd_cfg.dub) * 1.1f;
     g_fb = echo_fb(fd_cfg.dub);
@@ -531,6 +754,11 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
         if (e->type == EV_PICK) {
             c_deg = e->deg;
             stab(0, c_deg, &c);
+        } else if (e->type == EV_FX) {
+            int fx = e->deg & 0x7F;
+            gfx[fx] = (uint8_t)(e->deg >> 7);
+            if (fx == FX_SLOW)
+                ploop_pick(step_len);
         } else if (e->type == EV_NEXT) {
             if (c_run)
                 c_pending = 1;
@@ -565,6 +793,7 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
             }
             PLAT_FAR(vc_run)(v, b_ch, n);
         }
+    pre_run(b_ch, n, step_len);
     /* the faders, glided as the sketch's (.08 s) */
     glide(&g_eout, echo_level(d) * 1.1f, k08, n, &fx.eout, &fx.s_eout);
     glide(&g_fb, echo_fb(d), k08, n, &fx.fb, &fx.s_fb);

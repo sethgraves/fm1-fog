@@ -32,6 +32,9 @@ void fd_shed(void);                      /* too much at once: the oldest stabs s
 /* from the main loop */
 void fd_pick(int degree);                /* a key: that chord now, with a stab */
 void fd_next(void);                      /* the next chord from the next bar */
+/* the glitch keys, held: before the echo Slow stutter, Lossy, Dropout; after it (next) the rest */
+enum { FX_STUTTER, FX_SLOW, FX_REVERSE, FX_LOSSY, FX_DROP, FX_THROW, FX_DIVE, FX_SLICER, FX_N };
+void fd_fx(int fx, int on);
 
 /* for the screen and the tests */
 extern volatile uint8_t fd_degree;       /* the chord, 0..4 */
