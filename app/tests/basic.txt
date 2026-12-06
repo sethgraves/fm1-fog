@@ -153,6 +153,29 @@ turn SELECT -30
 expect pad 0
 wait 2000
 expect bad 0
+# the rhythms on SEQ: each for a bar or two, round to the offbeat; swing on GLO + SELECT
+tap SEQ
+expect pattern 1
+wait 2500
+tap SEQ
+tap SEQ
+tap SEQ
+expect pattern 4
+wait 4500
+tap SEQ
+tap SEQ
+expect pattern 6
+wait 6000
+shot rhythm.png
+tap SEQ
+expect pattern 0
+press GLO
+turn SELECT 25
+release GLO
+expect swing 50
+expect pad 0
+wait 3000
+expect bad 0
 # the key: ALGORITHM
 turn ALGO 1
 expect key 10

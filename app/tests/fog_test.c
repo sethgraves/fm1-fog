@@ -337,6 +337,54 @@ int main(int argc, char **argv)
         }
         fd_cfg.voice = 0; fd_cfg.decay = 40; fd_cfg.tone = 38; fd_cfg.busy = 35;
     }
+    /* 9. the rhythms: the chord's own hits (CHORD HITS 0) over 10 bars, where they land in the bar; and swing */
+    {
+        /* the chord's own hits in 160 steps; some extra hits fire now and then even at CHORD HITS 0 (as the sketch's
+         * step 11), so up to that many more */
+        static const int WANT[FD_NPAT] = {10, 10, 20, 20, 5, 13, 8}, MORE[FD_NPAT] = {6, 6, 0, 0, 4, 6, 5};
+        int pp;
+        for (pp = 0; pp < FD_NPAT; pp++) {
+            uint32_t st0;
+            fd_init();
+            fd_cfg.pattern = (uint8_t)pp; fd_cfg.busy = 0; fd_cfg.swing = 0; fd_cfg.run = 1;
+            st0 = fd_stabs;
+            run(160.0 * 15.0 / fd_cfg.tempo + 0.04, 0, 0);
+            printf("rhythm %-9s: %u chords in 10 bars (want %d)\n", fd_pat_name(pp), fd_stabs - st0, WANT[pp]);
+            if ((int)(fd_stabs - st0) < WANT[pp] - 1 || (int)(fd_stabs - st0) > WANT[pp] + MORE[pp] + 1) fails++;
+        }
+        /* swing: PUSHED's chord is on an off 16th (step 2): at SWING 100 it starts a third of a 16th later */
+        {
+            double on[2];
+            int sw;
+            for (sw = 0; sw < 2; sw++) {
+                long t = 0;
+                int bl, k2, found = 0;
+                fd_cfg.pattern = 1; fd_cfg.busy = 0; fd_cfg.dub = 0; fd_cfg.space = 0; fd_cfg.hiss = 0; fd_cfg.pad = 0;
+                fd_cfg.decay = 0; fd_cfg.swing = sw ? 100.0f : 0.0f; fd_cfg.run = 0;
+                fd_init();                       /* (after the settings: no crackle gliding out) */
+                memset(ebuf, 0, sizeof ebuf);    /* and nothing left ringing from the tests before */
+                memset(rv_buf, 0, sizeof rv_buf);
+                memset(rv_lp, 0, sizeof rv_lp);
+                memset(ap1, 0, sizeof ap1);
+                memset(ap2, 0, sizeof ap2);
+                memset(ap3, 0, sizeof ap3);
+                memset(qring, 0, sizeof qring);
+                fd_cfg.run = 1;
+                for (bl = 0; bl < 2000 && !found; bl++) {
+                    fd_render(buf, 8, 1.0f);
+                    for (k2 = 0; k2 < 8; k2++, t++)
+                        if (!found && abs(buf[2 * k2]) > 8388 * 5) { on[sw] = (double)t; found = 1; }
+                }
+            }
+            {
+                double sd = 15.0 / fd_cfg.tempo * 44100.0, late = (on[1] - on[0]) / sd;
+                printf("swing 100: the off 16th %.2f of a 16th late (want 0.33; onsets %.0f, %.0f)\n", late, on[0], on[1]);
+                if (late < 0.28 || late > 0.38) fails++;
+            }
+        }
+        fd_cfg.pattern = 0; fd_cfg.swing = 0; fd_cfg.busy = 35; fd_cfg.decay = 40; fd_cfg.dub = 62; fd_cfg.space = 45;
+        fd_cfg.hiss = 40;
+    }
     printf(fails ? "FAILED %d\n" : "ok\n", fails);
     return fails != 0;
 }

@@ -26,7 +26,8 @@ its sound, figure for figure.
 | ALGORITHM | key (minor pentatonic on any root) |
 | MASTER | volume |
 | PLAY | the pattern on and off (the keys still play stabs, the echo rings on) |
-| SEQ | a new chord from the next bar |
+| SEQ | the next rhythm, from the next bar: OFFBEAT (the sketch's), PUSHED, DOTTED, TWO-HIT, HALF-TIME, 3 OVER 4 and 5 OVER 4 (the chord drifts across the bar, lining up again every 3 or 5 bars) |
+| GLO held, SELECT | SWING: the off 16ths late, up to a triplet feel |
 | SAVE | keeps everything as the power-on sound |
 | HOME | for testing: the busiest moment's CPU since the last press, and any dropouts |
 

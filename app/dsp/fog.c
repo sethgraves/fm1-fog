@@ -12,7 +12,7 @@
 #define FD_POOL __attribute__((section(".pool")))
 #endif
 
-volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0, 0.0f};
+volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0, 0.0f, 0, 0.0f};
 volatile uint8_t fd_degree, fd_step, fd_voices;
 volatile uint32_t fd_stabs, fd_limited, fd_bad, fd_busy_us;
 volatile float fd_peak, fd_echo_peak;
@@ -143,6 +143,7 @@ static vc_t vc[NV];
 static int16_t ks_buf[NV][4][KSN] FD_POOL;
 static uint32_t s_born;
 static int32_t p_stab_at = -1;           /* this block: where a stab starts (the last one), -1: none (Slow stutter) */
+static int32_t p_stab_wait = -1;         /* samples to the last stab's start (it can be past this block: swing) */
 static const uint8_t PENTA[5] = {0, 3, 5, 7, 10};
 
 /* The voices. The same four notes and the same knobs in each: LENGTH how long it sounds, TONE how bright.
@@ -253,7 +254,7 @@ static void stab(uint32_t at, int degree, const fd_cfg_t *c)
     v->f.a = v->f.b = 0.0f;
     v->on = 1;
     fd_stabs++;
-    p_stab_at = (int32_t)at;             /* Slow stutter's memory starts again there */
+    p_stab_wait = (int32_t)at;           /* Slow stutter's memory starts again there */
 }
 
 static float vc_cut(const vc_t *v, uint32_t age)   /* the sweep: exponential from the top to its end, then held */
@@ -536,20 +537,80 @@ static float c_next;                     /* samples from the block's start to th
 static uint32_t c_step, c_bar;
 static uint8_t c_run, c_pending, c_deg;
 
+/* The rhythms (SEQ): where in its cycle each puts the chord (always) and the extra hits (now and then: base + CHORD
+ * HITS x per). OFFBEAT is the sketch's. The last two run 12 and 20 steps against the 16-step bar: the chord drifts
+ * across the bar and lines up again every 3 or 5 bars. A new rhythm starts at the next bar */
+typedef struct {
+    uint8_t step, main;
+    float base, per;
+} hit_t;
+typedef struct {
+    const char *name;
+    uint8_t len, n;
+    hit_t hit[4];
+} pat_t;
+static const pat_t PAT[FD_NPAT] = {
+    {"OFFBEAT", 16, 4, {{2, 1, 0, 0}, {10, 0, 0.25f, 0.6f}, {7, 0, 0, 0.35f}, {14, 0, 0, 0.2f}}},
+    {"PUSHED", 16, 4, {{1, 1, 0, 0}, {9, 0, 0.25f, 0.5f}, {6, 0, 0, 0.35f}, {13, 0, 0, 0.2f}}},
+    {"DOTTED", 16, 4, {{2, 1, 0, 0}, {8, 1, 0, 0}, {14, 0, 0, 0.4f}, {11, 0, 0, 0.3f}}},
+    {"TWO-HIT", 16, 4, {{3, 1, 0, 0}, {6, 1, 0, 0}, {11, 0, 0, 0.35f}, {14, 0, 0, 0.3f}}},
+    {"HALF-TIME", 32, 4, {{8, 1, 0, 0}, {22, 0, 0.2f, 0.5f}, {27, 0, 0, 0.3f}, {13, 0, 0, 0.2f}}},
+    {"3 OVER 4", 12, 3, {{2, 1, 0, 0}, {8, 0, 0.2f, 0.5f}, {5, 0, 0, 0.25f}}},
+    {"5 OVER 4", 20, 4, {{2, 1, 0, 0}, {13, 0, 0.2f, 0.5f}, {8, 0, 0, 0.3f}, {17, 0, 0, 0.2f}}},
+};
+static uint8_t c_pat;                    /* the rhythm playing */
+static uint32_t c_pstep;                 /* the step in its cycle */
+volatile uint8_t fd_pat;
+volatile uint32_t fd_pat_bar0;           /* its step at the bar's start (for the screen) */
+const char *fd_pat_name(int p) { return PAT[p < 0 || p >= FD_NPAT ? 0 : p].name; }
+int fd_pat_len(int p) { return PAT[p < 0 || p >= FD_NPAT ? 0 : p].len; }
+int fd_pat_kind(int p, int pos)          /* 2: the chord, 1: an extra hit, 0: nothing */
+{
+    const pat_t *t = &PAT[p < 0 || p >= FD_NPAT ? 0 : p];
+    int i;
+    pos %= t->len;
+    for (i = 0; i < t->n; i++)
+        if (t->hit[i].step == pos)
+            return t->hit[i].main ? 2 : 1;
+    return 0;
+}
+
 static void step_at(uint32_t at, const fd_cfg_t *c)
 {
-    uint32_t s = c_step % 16u;
+    uint32_t s = c_step % 16u, pos;
     float b = c->busy * 0.01f;
-    if (s == 0 && (c_pending || (c_bar % 4u == 0 && c_bar > 0 && rndf() < 0.7f))) {
-        static const uint8_t PICK[5] = {0, 3, 2, 4, 1};
-        c_deg = PICK[rnd() % 5u];
-        c_pending = 0;
+    const pat_t *t;
+    int i;
+    if (s == 0) {
+        uint8_t want = c->pattern < FD_NPAT ? c->pattern : 0;
+        if (want != c_pat) {             /* a new rhythm, from its start */
+            c_pat = want;
+            c_pstep = 0;
+        }
+        fd_pat = c_pat;
+        fd_pat_bar0 = c_pstep;
+        if (c_pending || (c_bar % 4u == 0 && c_bar > 0 && rndf() < 0.7f)) {
+            static const uint8_t PICK[5] = {0, 3, 2, 4, 1};
+            c_deg = PICK[rnd() % 5u];
+            c_pending = 0;
+        }
     }
-    if (s == 2 || (s == 10 && rndf() < 0.25f + b * 0.6f) || (s == 7 && rndf() < b * 0.35f)
-        || (s == 14 && rndf() < b * 0.2f))
-        stab(at, c_deg, c);
+    t = &PAT[c_pat];
+    pos = c_pstep % t->len;
+    for (i = 0; i < t->n; i++)
+        if (t->hit[i].step == pos) {
+            if (t->hit[i].main || rndf() < t->hit[i].base + b * t->hit[i].per) {
+                /* swing: the off 16ths late, up to a third of a 16th (SWING 100: a triplet feel) */
+                uint32_t late = (c_step & 1u) ? (uint32_t)(fm_clampf(c->swing, 0.0f, 100.0f) * 0.0033f
+                                                             * 15.0f / fm_clampf(c->tempo, 60.0f, 200.0f) * FD_SR)
+                                              : 0u;
+                stab(at + late, c_deg, c);
+            }
+            break;
+        }
     fd_step = (uint8_t)s;
     c_step++;
+    c_pstep++;
     if (c_step % 16u == 0)
         c_bar++;
 }
@@ -867,6 +928,34 @@ void fd_init(void)
         rv_line[i] = rv_line[i - 1] + RV_LEN[i - 1];
     for (i = 0; i < (int)EN; i++)
         ebuf[i] = 0;
+    /* everything else from silence (at power-on it all is; this makes a second start the same) */
+    for (i = 0; i < (int)(sizeof rv_buf / sizeof rv_buf[0]); i++)
+        rv_buf[i] = 0.0f;
+    for (i = 0; i < 4; i++)
+        rv_lp[i] = 0.0f;
+    for (i = 0; i < 142; i++)
+        ap1[i] = 0.0f;
+    for (i = 0; i < 379; i++)
+        ap2[i] = 0.0f;
+    for (i = 0; i < 557; i++)
+        ap3[i] = 0.0f;
+    for (i = 0; i < 2; i++) {
+        dv[i].a = dv[i].b = hs[i].a = hs[i].b = cr[i].a = cr[i].b = 0.0f;
+        pads[i].on = 0;
+        pads[i].env = 0.0f;
+    }
+    ehp.a = ehp.b = elp.a = elp.b = 0.0f;
+    pad_cur = -1;
+    pad_deg = 255;
+    g_pad = 0.0f;
+    ploop.on = qloop.on = ploop_on = qloop_on = 0;
+    plm = qlm = l_cm = 0.0f;
+    d_gate = d_gt = sl_g = 1.0f;
+    dv_hz = 20000.0f;
+    cmp_env = lim_env = el_env = 0.0f;
+    cmp_g = el_g = g_ein = 1.0f;
+    for (i = 0; i < FX_N; i++)
+        gfx[i] = 0;
     lossy_init();
     ed = 3.0f * 15.0f / fm_clampf(fd_cfg.tempo, 60.0f, 200.0f) * FD_SR;
     g_eout = echo_level(fd_cfg.dub) * 1.1f;
@@ -1119,6 +1208,7 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     /* the pattern: from step 1 when it starts */
     if (c.run && !c_run) {
         c_step = c_bar = 0;
+        c_pstep = 0;
         c_next = 0.05f * FD_SR;
     }
     c_run = c.run;
@@ -1154,6 +1244,14 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
         if (ax > 2.0f) {
             float y = 4.0f - 4.0f / (ax);   /* 2 at 2, 4 at infinity, slope 1 at 2 */
             b_ch[i] = x < 0.0f ? -y : y;
+        }
+    }
+    if (p_stab_wait >= 0) {              /* the last stab's start: in this block, or later */
+        if (p_stab_wait < (int32_t)n) {
+            p_stab_at = p_stab_wait;
+            p_stab_wait = -1;
+        } else {
+            p_stab_wait -= (int32_t)n;
         }
     }
     pre_run(b_ch, n, step_len);

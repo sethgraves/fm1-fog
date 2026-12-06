@@ -22,7 +22,15 @@ typedef struct {
     uint8_t run;                         /* the pattern playing */
     uint8_t voice;                       /* FD_V_* */
     float pad;                           /* the pad under the stabs, 0..100 (0: off) */
+    uint8_t pattern;                     /* the rhythm, 0..FD_NPAT-1 (from the next bar) */
+    float swing;                         /* 0..100: the off 16ths up to a third of a 16th late */
 } fd_cfg_t;
+#define FD_NPAT 7
+const char *fd_pat_name(int p);
+int fd_pat_len(int p);
+int fd_pat_kind(int p, int pos);         /* 2: the chord, 1: an extra hit, 0: nothing */
+extern volatile uint8_t fd_pat;          /* the rhythm playing */
+extern volatile uint32_t fd_pat_bar0;    /* its step at this bar's start */
 enum { FD_V_SAW, FD_V_ORGAN, FD_V_PLUCK, FD_V_PAD, FD_V_NOISE, FD_NVOICE };   /* (STRING is the pluck) */
 
 extern volatile fd_cfg_t fd_cfg;
