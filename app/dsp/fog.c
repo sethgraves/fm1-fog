@@ -448,10 +448,11 @@ static void pad_run(uint32_t n, float level)   /* into b_pad */
 }
 
 /* ----------------------------------------------------------- the kick --- */
-/* A sub kick, half sunk: a sine falling from 110 to 45 Hz (30 ms), gone in about a second (0.28 s to 37 %), a soft
- * click (2 ms of noise) on top, all through a low-pass at 250 Hz. On the beats while the pattern plays (HALF-TIME:
+/* A sub kick, half sunk: a sine falling from 140 to 52 Hz (30 ms), gone in about a second (0.28 s to 37 %), rounded
+ * over (its 3rd harmonic: heard on small speakers, where the bare sine wasn't), a soft click (2 ms of noise) on top,
+ * all through a low-pass at 500 Hz. On the beats while the pattern plays (HALF-TIME:
  * beats 1 and 3). Dry into the mix, a little into the reverb, not the echo */
-#define KICK_GAIN 0.9f                   /* KICK at 100 (tests) */
+#define KICK_GAIN 1.4f                   /* KICK at 100 (tests) */
 static struct {
     uint32_t wait;
     float ph, pe, ae, ce, kp, ka, kc;
@@ -477,7 +478,7 @@ static void kick_start(uint32_t at)
 
 static void kick_run(uint32_t n, float level)   /* into b_kick */
 {
-    float g = tanw(250.0f), lo, bp;
+    float g = tanw(500.0f), lo, bp;
     uint32_t i;
     for (i = 0; i < n; i++)
         b_kick[i] = 0.0f;
@@ -489,11 +490,12 @@ static void kick_run(uint32_t n, float level)   /* into b_kick */
             kk.wait--;
             continue;
         }
-        f = 45.0f + 65.0f * kk.pe;
+        f = 52.0f + 88.0f * kk.pe;
         kk.ph += f / FD_SR;
         if (kk.ph >= 1.0f)
             kk.ph -= 1.0f;
-        x = psin01(kk.ph) * kk.ae + rnds() * 0.3f * kk.ce;
+        x = psin01(kk.ph);
+        x = (x * 1.4f - 0.37f * x * x * x * 2.744f) * kk.ae + rnds() * 0.3f * kk.ce;   /* rounded over: (1.4 x) - (1.4 x)^3 / 3 shape */
         svf(&kk.f, x, g, 0.9f, &lo, &bp);
         b_kick[i] = lo * level;
         kk.pe *= kk.kp;
