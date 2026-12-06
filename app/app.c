@@ -211,7 +211,7 @@ static struct {
     uint32_t held, btn;                  /* keys down (after the bounce filter); buttons held */
     uint32_t pend_off[NKEYS];            /* a sensed key let go then, not yet passed on (0: none) */
     uint8_t glo, lfo, redraw, redraw_keys, redraw_strip;
-    uint32_t xruns_at;
+    uint32_t xruns_at, kick_ms, kicks_seen;
 } ui;
 
 static void int_text(int32_t v, char *b)
@@ -445,6 +445,9 @@ static void input(void)
             text_cat(b, "DROPOUTS ");
             int_text((int32_t)(plat_xruns() - ui.xruns_at), v);
             text_cat(b, v);
+            text_cat(b, " KICKS ");
+            int_text((int32_t)fd_kicks, v);
+            text_cat(b, v);
             ui.xruns_at = plat_xruns();
             fd_prof_reset();
             app_say(a, b);
@@ -534,6 +537,8 @@ static void draw_top(void)
     /* the header: the key and the tempo */
     cv_begin(240, 30, C_FPANEL);
     cv_text(8, 7, &FONT_B, "FOG DUB", C_FINK);
+    if (set.kick)                        /* the kick: a dot, bright for a moment on each one */
+        cv_rect(100, 11, 8, 8, plat_ms() - ui.kick_ms < 120u ? C_FACC : C_FLINE);
     t[0] = 0;
     text_cat(t, NN[set.key]);
     text_cat(t, " MINOR  ");
@@ -645,6 +650,13 @@ void app_frame(void)
         last_deg = fd_degree;
         ui.redraw = ui.redraw_keys = 1;
     }
+    if (fd_kicks != ui.kicks_seen) {      /* a kick: the dot lights */
+        ui.kicks_seen = fd_kicks;
+        ui.kick_ms = now;
+        ui.redraw = 1;
+    }
+    if (set.kick && now - ui.kick_ms >= 120u && now - ui.kick_ms < 240u)
+        ui.redraw = 1;                   /* (and goes out) */
     if (fd_step != last_step) {
         last_step = fd_step;
         ui.redraw_strip = 1;

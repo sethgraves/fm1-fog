@@ -31,6 +31,7 @@ const char *fd_pat_name(int p);
 int fd_pat_len(int p);
 int fd_pat_kind(int p, int pos);         /* 2: the chord, 1: an extra hit, 0: nothing */
 extern volatile uint8_t fd_pat;          /* the rhythm playing */
+extern volatile uint32_t fd_kicks;       /* kicks started */
 extern volatile uint32_t fd_pat_bar0;    /* its step at this bar's start */
 enum { FD_V_SAW, FD_V_ORGAN, FD_V_PLUCK, FD_V_PAD, FD_V_NOISE, FD_NVOICE };   /* (STRING is the pluck) */
 

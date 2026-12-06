@@ -463,8 +463,10 @@ static float b_kick[FD_MAXN];
 static uint8_t kick_due;                 /* a kick at kick_at this block */
 static uint32_t kick_at;
 
+volatile uint32_t fd_kicks;              /* kicks started (the screen, HOME) */
 static void kick_start(uint32_t at)
 {
+    fd_kicks++;
     kk.wait = at;
     kk.ph = 0.0f;
     kk.pe = 1.0f;
