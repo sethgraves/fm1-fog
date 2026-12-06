@@ -146,10 +146,11 @@ static const uint8_t PENTA[5] = {0, 3, 5, 7, 10};
 /* The voices. The same four notes and the same knobs in each: LENGTH how long it sounds, TONE how bright.
  *   SAW     the sketch's: two detuned saws a note, a resonant low-pass sweeping down
  *   ORGAN   a square a note and a sine an octave up, softly keyed (8 ms), held for most of its length, a plain low-pass
- *   STRING  a plucked string a note (Karplus-Strong): TONE the pluck's brightness, LENGTH how long it rings
+ *   STRING  a plucked string a note (Karplus-Strong): LENGTH how long it rings; TONE the pluck's brightness and the
+ *           saw's low-pass, sweeping down (it was too bright with TONE all the way down)
  *   PAD     two detuned triangles a note, a slow swell (LENGTH: the swell), a gentle low-pass
  *   NOISE   noise through four narrow band-passes at the notes: a chord heard through static */
-static const float V_GAIN[FD_NVOICE] = {1.0f, 0.29f, 2.4f, 0.39f, 0.60f};   /* level-matched to the saw */
+static const float V_GAIN[FD_NVOICE] = {1.0f, 0.29f, 3.2f, 0.39f, 0.60f};   /* level-matched to the saw */
 
 static void stab(uint32_t at, int degree, const fd_cfg_t *c)
 {
@@ -192,7 +193,7 @@ static void stab(uint32_t at, int degree, const fd_cfg_t *c)
         r = len * 0.4f + 0.08f;
         break;
     case FD_V_PLUCK: {
-        float lp = 0.12f + t * 0.88f, z = 0.0f, t60 = len * 2.2f + 0.2f;
+        float lp = 0.04f + t * 0.6f, z = 0.0f, t60 = len * 2.2f + 0.2f;   /* (softer: too bright)*/
         for (k = 0; k < 4; k++) {
             float d = FD_SR / f4[k] - 0.5f;
             if (d > (float)KSN - 3.0f)
@@ -340,9 +341,6 @@ FD_RAM void vc_run(vc_t *v, float *out, uint32_t n)
     for (; i < n; i++) {
         float s = vc_osc(v, ks);
         switch (v->type) {
-        case FD_V_PLUCK:                 /* no filter: TONE is in the pluck itself */
-            y = s;
-            break;
         default:
             svf(&v->f, s, g, v->k, &lo, &bp);
             y = lo;
