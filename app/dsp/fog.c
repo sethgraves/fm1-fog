@@ -1067,6 +1067,14 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
             }
             PLAT_FAR(vc_run)(v, b_ch, n);
         }
+    for (i = 0; i < n; i++) {            /* a soft ceiling on the chord: untouched up to 2, never past 4. (Eight bright
+                                          * stabs at once could pass the guard's 8, which takes a value as broken) */
+        float x = b_ch[i], ax = f_abs(x);
+        if (ax > 2.0f) {
+            float y = 4.0f - 4.0f / (ax);   /* 2 at 2, 4 at infinity, slope 1 at 2 */
+            b_ch[i] = x < 0.0f ? -y : y;
+        }
+    }
     pre_run(b_ch, n, step_len);
     p_stab_at = -1;
     /* the faders, glided as the sketch's (.08 s) */
