@@ -12,7 +12,7 @@
 #define FD_POOL __attribute__((section(".pool")))
 #endif
 
-volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0, 0.0f, 0, 0.0f};
+volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0, 0.0f, 0, 0.0f, 0.0f};
 volatile uint8_t fd_degree, fd_step, fd_voices;
 volatile uint32_t fd_stabs, fd_limited, fd_bad, fd_busy_us;
 volatile float fd_peak, fd_echo_peak;
@@ -447,6 +447,63 @@ static void pad_run(uint32_t n, float level)   /* into b_pad */
     g_pad = level;
 }
 
+/* ----------------------------------------------------------- the kick --- */
+/* A sub kick, half sunk: a sine falling from 110 to 45 Hz (30 ms), gone in about a second (0.28 s to 37 %), a soft
+ * click (2 ms of noise) on top, all through a low-pass at 250 Hz. On the beats while the pattern plays (HALF-TIME:
+ * beats 1 and 3). Dry into the mix, a little into the reverb, not the echo */
+#define KICK_GAIN 0.9f                   /* KICK at 100 (tests) */
+static struct {
+    uint32_t wait;
+    float ph, pe, ae, ce, kp, ka, kc;
+    svf_t f;
+    uint8_t on;
+} kk;
+static float b_kick[FD_MAXN];
+static uint8_t kick_due;                 /* a kick at kick_at this block */
+static uint32_t kick_at;
+
+static void kick_start(uint32_t at)
+{
+    kk.wait = at;
+    kk.ph = 0.0f;
+    kk.pe = 1.0f;
+    kk.ae = 1.0f;
+    kk.ce = 1.0f;
+    kk.kp = fm_exp2f(-1.442695f / (0.03f * FD_SR));
+    kk.ka = fm_exp2f(-1.442695f / (0.28f * FD_SR));
+    kk.kc = fm_exp2f(-1.442695f / (0.002f * FD_SR));
+    kk.on = 1;
+}
+
+static void kick_run(uint32_t n, float level)   /* into b_kick */
+{
+    float g = tanw(250.0f), lo, bp;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        b_kick[i] = 0.0f;
+    if (!kk.on)
+        return;
+    for (i = 0; i < n; i++) {
+        float f, x;
+        if (kk.wait) {
+            kk.wait--;
+            continue;
+        }
+        f = 45.0f + 65.0f * kk.pe;
+        kk.ph += f / FD_SR;
+        if (kk.ph >= 1.0f)
+            kk.ph -= 1.0f;
+        x = psin01(kk.ph) * kk.ae + rnds() * 0.3f * kk.ce;
+        svf(&kk.f, x, g, 0.9f, &lo, &bp);
+        b_kick[i] = lo * level;
+        kk.pe *= kk.kp;
+        kk.ae *= kk.ka;
+        kk.ce *= kk.kc;
+    }
+    if (kk.ae < 0.0005f)
+        kk.on = 0;
+}
+
 /* ------------------------------------------------------------ the echo --- */
 /* The sketch's tape echo: a dotted eighth, the loop through a high-pass (260 Hz) and a low-pass (2.6 kHz), a drive,
  * then a saturator (tanh(1.6 x) / 1.6 on [-1, 1]: unity gain for small signals, so the repeats don't grow on their
@@ -558,6 +615,7 @@ static const pat_t PAT[FD_NPAT] = {
     {"3 OVER 4", 12, 3, {{2, 1, 0, 0}, {8, 0, 0.2f, 0.5f}, {5, 0, 0, 0.25f}}},
     {"5 OVER 4", 20, 4, {{2, 1, 0, 0}, {13, 0, 0.2f, 0.5f}, {8, 0, 0, 0.3f}, {17, 0, 0, 0.2f}}},
 };
+#define FD_PAT_HALF 4                    /* HALF-TIME (the kick: beats 1 and 3) */
 static uint8_t c_pat;                    /* the rhythm playing */
 static uint32_t c_pstep;                 /* the step in its cycle */
 volatile uint8_t fd_pat;
@@ -594,6 +652,10 @@ static void step_at(uint32_t at, const fd_cfg_t *c)
             c_deg = PICK[rnd() % 5u];
             c_pending = 0;
         }
+    }
+    if ((s & 3u) == 0 && (c_pat != FD_PAT_HALF || (s & 7u) == 0)) {   /* the kick, on the beats */
+        kick_due = 1;
+        kick_at = at;
     }
     t = &PAT[c_pat];
     pos = c_pstep % t->len;
@@ -956,6 +1018,9 @@ void fd_init(void)
     cmp_g = el_g = g_ein = 1.0f;
     for (i = 0; i < FX_N; i++)
         gfx[i] = 0;
+    kk.on = 0;
+    kk.f.a = kk.f.b = 0.0f;
+    kick_due = 0;
     lossy_init();
     ed = 3.0f * 15.0f / fm_clampf(fd_cfg.tempo, 60.0f, 200.0f) * FD_SR;
     g_eout = echo_level(fd_cfg.dub) * 1.1f;
@@ -1068,12 +1133,12 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
         eo *= fx.eg;
         fx.eg += fx.s_eg;
         /* the reverb: the chord and the echo in */
-        room((x + eo + b_pad[i]) * fx.rv, RV_FB, fx.damp, &wl, &wr);
+        room((x + eo + b_pad[i] + b_kick[i] * 0.15f) * fx.rv, RV_FB, fx.damp, &wl, &wr);
         fx.rv += fx.s_rv;
         fx.hiss += fx.s_hiss;
         fx.crk += fx.s_crk;
-        l = (x + eo + b_pad[i] + wl * RV_OUT + hl + cl) * MIX;
-        r = (x + eo + b_pad[i] + wr * RV_OUT + hr + cr_) * MIX;
+        l = (x + eo + b_pad[i] + b_kick[i] + wl * RV_OUT + hl + cl) * MIX;
+        r = (x + eo + b_pad[i] + b_kick[i] + wr * RV_OUT + hr + cr_) * MIX;
         if (!f_ok(l) || !f_ok(r)) {
             l = r = 0.0f;
             fx.bad++;
@@ -1307,6 +1372,15 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     cmp_g = cg_to;
     fx.gain = gain;
     fx.limited = 0;
+    if (kick_due) {
+        kick_due = 0;
+        if (c.kick > 0.0f)
+            kick_start(kick_at);
+    }
+    {
+        float kl = fm_clampf(c.kick, 0.0f, 100.0f) * 0.01f;
+        kick_run(n, kl * KICK_GAIN);
+    }
     pad_follow(c_deg, c.root);
     {
         float pl = fm_clampf(c.pad, 0.0f, 100.0f) * 0.01f;   /* even, not squared: squared, 30 was lost under the fog */

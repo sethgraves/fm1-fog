@@ -385,6 +385,36 @@ int main(int argc, char **argv)
         fd_cfg.pattern = 0; fd_cfg.swing = 0; fd_cfg.busy = 35; fd_cfg.decay = 40; fd_cfg.dub = 62; fd_cfg.space = 45;
         fd_cfg.hiss = 40;
     }
+    /* 10. the kick: four a bar while the pattern plays (two in HALF-TIME), none stopped, and no bad values with
+     *     everything at once */
+    {
+        int pp;
+        for (pp = 0; pp < 2; pp++) {
+            int kicks = 0, was = 0, bl;
+            fd_cfg.kick = 80; fd_cfg.pattern = pp ? 4 : 0; fd_cfg.run = 0;
+            fd_init();
+            fd_cfg.run = 1;
+            for (bl = 0; bl < (int)(4 * 16 * 15.0 / fd_cfg.tempo * 44100 / 256) - 2; bl++) {
+                fd_render(buf, 256, 1.0f);
+                if (kk.on && kk.ae > 0.9f && !was) kicks++;
+                was = kk.on && kk.ae > 0.9f;
+            }
+            printf("kick: %d in 4 bars of %s (want %d)\n", kicks, fd_pat_name(fd_cfg.pattern), pp ? 8 : 16);
+            if (kicks < (pp ? 7 : 15) || kicks > (pp ? 8 : 16)) fails++;
+        }
+        fd_cfg.run = 0;
+        fd_init();
+        run(2, 0, 0);
+        printf("kick stopped: %s\n", kk.on ? "still on" : "quiet");
+        if (kk.on) fails++;
+        fd_cfg.run = 1; fd_cfg.pad = 100; fd_cfg.dub = 100; fd_cfg.kick = 100;
+        for (pp = 0; pp < FX_N; pp++) fd_fx(pp, 1);
+        run(4, 0, 0);
+        for (pp = 0; pp < FX_N; pp++) fd_fx(pp, 0);
+        printf("kick with everything: bad %u\n", fd_bad);
+        if (fd_bad) fails++;
+        fd_cfg.kick = 0; fd_cfg.pad = 0; fd_cfg.dub = 62; fd_cfg.pattern = 0;
+    }
     printf(fails ? "FAILED %d\n" : "ok\n", fails);
     return fails != 0;
 }

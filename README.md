@@ -26,6 +26,7 @@ its sound, figure for figure.
 | ALGORITHM | key (minor pentatonic on any root) |
 | MASTER | volume |
 | PLAY | the pattern on and off (the keys still play stabs, the echo rings on) |
+| ARP | the sub kick on and off: a muffled thump on the beats (HALF-TIME: beats 1 and 3) while the pattern plays. GLO + PRESET: its level |
 | SEQ | the next rhythm, from the next bar: OFFBEAT (the sketch's), PUSHED, DOTTED, TWO-HIT, HALF-TIME, 3 OVER 4 and 5 OVER 4 (the chord drifts across the bar, lining up again every 3 or 5 bars) |
 | GLO held, SELECT | SWING: the off 16ths late, up to a triplet feel |
 | SAVE | keeps everything as the power-on sound |

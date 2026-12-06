@@ -176,6 +176,19 @@ expect swing 50
 expect pad 0
 wait 3000
 expect bad 0
+# the kick on ARP, its level on GLO + PRESET (the voice stays)
+tap ARP
+expect kick 1
+wait 3000
+press GLO
+turn PRESET 10
+release GLO
+expect kick_level 70
+expect voice 0
+wait 3000
+tap ARP
+expect kick 0
+expect bad 0
 # the key: ALGORITHM
 turn ALGO 1
 expect key 10

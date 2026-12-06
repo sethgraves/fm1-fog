@@ -9,6 +9,7 @@
  *
  *   K1 LENGTH  K2 TONE  K3 ECHO  K4 HITS;  GLO held: K1 SPACE  K2 HISS  K3 TEMPO  K4 WOBBLE (its speed)
  *   LFO held + a knob: that knob's wobble depth instead of its value (0: still)
+ *   ARP the sub kick on / off (GLO + PRESET its level)
  *   PRESET voice: SAW (the sketch's), ORGAN, STRING;  GLO + SELECT swing;  SELECT (the knob printed SELECT) the pad under the stabs (0: off; LFO held: its wobble)
  *   ALGORITHM key  MASTER volume  PLAY the pattern on / off  SEQ the next rhythm (from the next bar)  SAVE power-on sound
  *   HOME (for testing): the busiest moment's CPU since the last press, and any dropouts
@@ -20,12 +21,12 @@
 #include "fog.h"
 
 /* ------------------------------------------------------------ the knobs --- */
-enum { P_LEN, P_TONE, P_ECHO, P_HITS, P_SPACE, P_HISS, P_TEMPO, P_WSPEED, P_PAD, P_SWING, NP };
+enum { P_LEN, P_TONE, P_ECHO, P_HITS, P_SPACE, P_HISS, P_TEMPO, P_WSPEED, P_PAD, P_SWING, P_KICK, NP };
 #define NWOB 6                           /* LENGTH .. HISS can wobble, and PAD */
 static int wob_ok(int p) { return p < NWOB || p == P_PAD; }
-static const char *const P_NAME[NP] = {"LENGTH", "TONE", "ECHO", "HITS", "SPACE", "HISS", "TEMPO", "WOBBLE", "PAD", "SWING"};
-static const uint8_t P_MIN[NP] = {0, 0, 0, 0, 0, 0, 90, 1, 0, 0}, P_MAX[NP] = {100, 100, 100, 100, 100, 100, 128, 100, 100, 100};
-static const uint8_t P_STEP[NP] = {2, 2, 2, 2, 2, 2, 1, 2, 2, 2};
+static const char *const P_NAME[NP] = {"LENGTH", "TONE", "ECHO", "HITS", "SPACE", "HISS", "TEMPO", "WOBBLE", "PAD", "SWING", "KICK"};
+static const uint8_t P_MIN[NP] = {0, 0, 0, 0, 0, 0, 90, 1, 0, 0, 0}, P_MAX[NP] = {100, 100, 100, 100, 100, 100, 128, 100, 100, 100, 100};
+static const uint8_t P_STEP[NP] = {2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2};
 static const uint8_t LAYER[2][4] = {{P_LEN, P_TONE, P_ECHO, P_HITS}, {P_SPACE, P_HISS, P_TEMPO, P_WSPEED}};
 
 /* the voices on PRESET (fog.c says what each is) */
@@ -34,7 +35,7 @@ static const uint8_t VOICE[NVOICE] = {FD_V_SAW, FD_V_ORGAN, FD_V_PLUCK};
 static const char *const V_NAME[NVOICE] = {"SAW", "ORGAN", "STRING"};
 
 /* -------------------------------------------------------------- settings --- */
-#define SET_MAGIC 0x46444233u            /* "FDB3" (FDB1 and FDB2, before the rhythms and the pad: read, carried over) */
+#define SET_MAGIC 0x46444234u            /* "FDB4" (FDB1..3, before the kick, the rhythms and the pad: read, carried over) */
 typedef struct {
     uint32_t magic;
     uint8_t key;                         /* 0..11, C..B */
@@ -43,8 +44,13 @@ typedef struct {
     uint8_t wob[NP];                     /* 0..100 (the ones wob_ok says) */
     uint8_t voice;                       /* 0..NVOICE-1 */
     uint8_t pattern;                     /* the rhythm, 0..FD_NPAT-1 */
-    uint8_t rsv[2];
+    uint8_t kick;                        /* the kick on (ARP) */
+    uint8_t rsv[1];
 } settings_t;
+typedef struct {                         /* FDB3's */
+    uint32_t magic;
+    uint8_t key, run, v[10], wob[10], voice, pattern, rsv[2];
+} settings3_t;
 typedef struct {                         /* FDB2's */
     uint32_t magic;
     uint8_t key, run, v[9], wob[9], voice, rsv[3];
@@ -59,7 +65,7 @@ static float live[NP];                   /* the values with their wobble, as the
 
 static void settings_defaults(void)
 {
-    static const uint8_t D[NP] = {40, 38, 62, 35, 45, 40, 107, 20, 40, 0};   /* the sketch's, at 107 bpm; the pad under */
+    static const uint8_t D[NP] = {40, 38, 62, 35, 45, 40, 107, 20, 40, 0, 50};   /* the sketch's, at 107 bpm; the pad under */
     int i;
     set.magic = SET_MAGIC;
     set.key = 9;                         /* A minor, the sketch's first */
@@ -70,12 +76,13 @@ static void settings_defaults(void)
         set.wob[i] = 0;
     set.voice = 0;
     set.pattern = 0;
+    set.kick = 0;
 }
 
 static int settings_ok(void)
 {
     int i;
-    if (set.magic != SET_MAGIC || set.key > 11 || set.run > 1 || set.voice >= NVOICE || set.pattern >= FD_NPAT)
+    if (set.magic != SET_MAGIC || set.key > 11 || set.run > 1 || set.voice >= NVOICE || set.pattern >= FD_NPAT || set.kick > 1)
         return 0;
     for (i = 0; i < NP; i++)
         if (set.v[i] < P_MIN[i] || set.v[i] > P_MAX[i])
@@ -114,6 +121,7 @@ static void cfg_push(void)               /* the values (with wobble) to the engi
     fd_cfg.pad = live[P_PAD];
     fd_cfg.swing = (float)set.v[P_SWING];
     fd_cfg.pattern = set.pattern;
+    fd_cfg.kick = set.kick ? (float)set.v[P_KICK] : 0.0f;
 }
 
 /* the wobble: one shared LFO, each knob riding it by its own depth, each a little out of step (the sketch's) */
@@ -151,13 +159,24 @@ void app_init(void)
 {
     {
         static union {
-            settings_t s3;
+            settings_t s4;
+            settings3_t s3;
             settings2_t s2;
             settings1_t s1;
         } b;
         int got = plat_store_load(OBJ_SETTINGS, &b, sizeof b), i;
-        if (got == (int)sizeof(settings_t) && b.s3.magic == SET_MAGIC) {
-            set = b.s3;
+        if (got == (int)sizeof(settings_t) && b.s4.magic == SET_MAGIC) {
+            set = b.s4;
+        } else if (got == (int)sizeof(settings3_t) && b.s3.magic == 0x46444233u) {
+            settings_defaults();         /* FDB3: everything carried over, the kick off */
+            set.key = b.s3.key;
+            set.run = b.s3.run;
+            for (i = 0; i < 10; i++) {
+                set.v[i] = b.s3.v[i];
+                set.wob[i] = b.s3.wob[i];
+            }
+            set.voice = b.s3.voice < NVOICE ? b.s3.voice : 0;
+            set.pattern = b.s3.pattern < FD_NPAT ? b.s3.pattern : 0;
         } else if (got == (int)sizeof(settings2_t) && b.s2.magic == 0x46444232u) {
             settings_defaults();         /* FDB2: everything carried over, the offbeat and no swing */
             set.key = b.s2.key;
@@ -403,6 +422,12 @@ static void input(void)
             app_say(set.run ? "PLAYING" : "STOPPED", "");
             ui.redraw_strip = 1;
             break;
+        case B_ARP:                      /* the sub kick on and off */
+            set.kick = (uint8_t)!set.kick;
+            set_dirty = 1;
+            cfg_push();
+            app_say(set.kick ? "KICK ON" : "KICK OFF", "");
+            break;
         case B_SEQ:                      /* the next rhythm, from the next bar */
             set.pattern = (uint8_t)((set.pattern + 1u) % FD_NPAT);
             set_dirty = 1;
@@ -444,6 +469,11 @@ static void input(void)
     /* the encoders */
     if ((d = plat_enc(EN_SELECT)) != 0)   /* the pad under the stabs (LFO held: its wobble); GLO held: SWING */
         knob_turn(ui.glo ? P_SWING : P_PAD, d);
+    if (ui.glo && (d = plat_enc(EN_PRESET)) != 0) {   /* GLO held: the kick's level */
+        knob_turn(P_KICK, d);
+        cfg_push();
+        d = 0;
+    }
     if ((d = plat_enc(EN_PRESET)) != 0) {   /* the voice: the next chord plays it */
         set.voice = (uint8_t)(((int32_t)set.voice + d % NVOICE + NVOICE) % NVOICE);
         set_dirty = 1;
@@ -467,7 +497,7 @@ static void input(void)
         for (k = 0; k < 7; k++)
             if (key_degree(53 + (int)k) == fd_degree)
                 keys |= 1u << k;
-        b = (set.run ? 1u << B_PLAY : 0u) | (ui.glo ? 1u << B_GLO : 0u) | (ui.lfo ? 1u << B_LFO : 0u)
+        b = (set.run ? 1u << B_PLAY : 0u) | (set.kick ? 1u << B_ARP : 0u) | (ui.glo ? 1u << B_GLO : 0u) | (ui.lfo ? 1u << B_LFO : 0u)
             | (set_dirty ? 1u << B_SAVE : 0u);
         plat_glow(1);
         plat_leds(b, keys);
@@ -682,6 +712,10 @@ int app_expect(const char *what, int *got)
         *got = set.v[P_PAD];
     else if (!strcmp(what, "wob_pad"))
         *got = set.wob[P_PAD];
+    else if (!strcmp(what, "kick"))
+        *got = set.kick;
+    else if (!strcmp(what, "kick_level"))
+        *got = set.v[P_KICK];
     else if (!strcmp(what, "pattern"))
         *got = set.pattern;
     else if (!strcmp(what, "swing"))
