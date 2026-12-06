@@ -1,5 +1,5 @@
-# Fog dub in the host simulator: python3 base/tools/build.py app --host, then
-#   app/build/host/fog_host app/tests/basic.txt app/build/host
+# AMBI-DUB in the host simulator: python3 base/tools/build.py app --host, then
+#   app/build/host/ambi-dub_host app/tests/basic.txt app/build/host
 wait 600
 expect key 9
 expect run 1

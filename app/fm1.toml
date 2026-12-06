@@ -1,8 +1,8 @@
-# Fog dub's build settings (fm1-base tools/build.py). Working name.
-name = "FOG"                   # APP_NAME is in app.h; this names the build's files
+# AMBI-DUB's build settings (fm1-base tools/build.py).
+name = "AMBI-DUB"              # APP_NAME is in app.h; this names the build's files (ambi-dub.fwsc)
 id_prefix = "FM-1_59"          # package identity: dev FM-1_5900, releases FM-1_59XXYYZZ
-usb_manufacturer = "FOG DUB"
-usb_product = "FOG DUB FM-1"
+usb_manufacturer = "AMBI-DUB"
+usb_product = "AMBI-DUB FM-1"
 ble = false                    # no radio
 include = ["dsp"]
 o2 = ["dsp/fog.c"]             # the engine, at -O2

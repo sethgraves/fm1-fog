@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Seth Graves; built on fm1-base by Charles Vestal */
-/* The fog dub engine: the browser sketch's sound (Fog Dub Sketch, index.html), ported to the FM-1.
+/* AMBI-DUB's engine (fog: its working name): the browser sketch's sound (Fog Dub Sketch, index.html), ported to the FM-1.
  *
  * A minor pentatonic chord (four notes, every other scale note, two detuned saws each) through a resonant low-pass
  * with a quick sweep and a short envelope, on a 16-step pattern (always step 3, the offbeat; now and then steps 11, 8

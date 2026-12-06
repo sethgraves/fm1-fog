@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Seth Graves; built on fm1-base by Charles Vestal */
-/* Fog dub for the FM-1 (working name): a pentatonic dub chord soaked in tape echo and tape noise, played by riding
+/* AMBI-DUB for the FM-1: a pentatonic dub chord soaked in tape echo and tape noise, played by riding
  * its length, tone and echo. This header is the app's half of the contract with the platform (device/unity.c,
  * host/plat_host.c). */
 #pragma once
 #include <stdint.h>
 #include "plat.h"
 
-#define APP_NAME "FOG DUB"
+#define APP_NAME "AMBI-DUB"
 #define APP_SPLASH_RGB RGB(134, 199, 188)
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define APP_TOUCH                        /* the keys' analog readings (lib/touch.h): light, quick presses count */

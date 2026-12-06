@@ -1,4 +1,4 @@
-# Fog dub for the M-Vave FM-1 (working name)
+# AMBI-DUB for the M-Vave FM-1
 
 Ambient dub in the vein of Vladislav Delay, Markus Guentner and Triola. A pentatonic chord soaked into tape noise and tape
 echo, a half-sunk pulse. The chord keeps going by itself; you play it by riding its length, tone and echo, like a dub
@@ -47,8 +47,8 @@ the run's "packages" artifact. Install it with M-Flasher.
 On a computer, without an FM-1:
 
     python3 base/tools/build.py app --host
-    app/build/host/fog_host app/tests/basic.txt build/run      # the panel test
-    app/build/host/fog_host app/tests/demo.txt build/run       # a minute of riding it: build/run/demo.wav
+    app/build/host/ambi-dub_host app/tests/basic.txt build/run      # the panel test
+    app/build/host/ambi-dub_host app/tests/demo.txt build/run       # a minute of riding it: build/run/demo.wav
     cc -O2 -DPLAT_HOST -I base/include -I app/dsp app/tests/fog_test.c -lm -o build/fog_test
     build/fog_test build                                       # the engine: reverb level, echo curve, bad values
 

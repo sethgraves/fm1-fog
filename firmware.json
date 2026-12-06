@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "id": "fog",
-  "name": "FOG DUB",
+  "id": "ambi-dub",
+  "name": "AMBI-DUB",
   "author": "Seth Graves",
   "license": "MPL-2.0",
   "tagline": "Ambient dub you play like a dub engineer: ride the chord's length, tone and echo.",

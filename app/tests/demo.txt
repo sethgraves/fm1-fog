@@ -1,5 +1,5 @@
 # A minute of riding it, for listening: the power-on sound, then tone, length, a chord pick, and the echo up into the
-# danger zone and back. app/build/host/fog_host app/tests/demo.txt DIR writes DIR/demo.wav
+# danger zone and back. app/build/host/ambi-dub_host app/tests/demo.txt DIR writes DIR/demo.wav
 wait 400
 master 3400
 wav demo.wav

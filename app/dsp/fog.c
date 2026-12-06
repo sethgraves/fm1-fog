@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Seth Graves; built on fm1-base by Charles Vestal */
-/* The fog dub engine (fog.h). Figures in seconds, hertz and levels are the browser sketch's, so the two sound alike;
+/* AMBI-DUB's engine (fog.h). Figures in seconds, hertz and levels are the browser sketch's, so the two sound alike;
  * the room is JAZZBIENT's (fm1-jazz app/dsp/jazz.c, from MELLO's), stretched toward the sketch's 5 s reverb. */
 #include "fog.h"
 #include "fastmath.h"

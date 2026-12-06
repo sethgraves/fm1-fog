@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Seth Graves; built on fm1-base by Charles Vestal */
-/* Fog dub for the FM-1: the app. The browser sketch (Fog Dub Sketch) is the reference for every choice here.
+/* AMBI-DUB for the FM-1: the app. The browser sketch (Fog Dub Sketch) is the reference for every choice here.
  *
  * The chord keeps going on its own; you play it by riding its length, tone and echo, like a dub engineer.
  *   F3 .. B3         pick the chord: the nearest note of the minor pentatonic, with a stab now
@@ -536,7 +536,7 @@ static void draw_top(void)
     uint32_t now = plat_ms(), k;
     /* the header: the key and the tempo */
     cv_begin(240, 30, C_FPANEL);
-    cv_text(8, 7, &FONT_B, "FOG DUB", C_FINK);
+    cv_text(8, 7, &FONT_B, "AMBI-DUB", C_FINK);
     if (set.kick)                        /* the kick: a dot, bright for a moment on each one */
         cv_rect(100, 11, 8, 8, plat_ms() - ui.kick_ms < 120u ? C_FACC : C_FLINE);
     t[0] = 0;
