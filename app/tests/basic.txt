@@ -139,12 +139,12 @@ turn PRESET 1
 expect voice 0
 # the pad on SELECT: up, its wobble with LFO held, off
 turn SELECT 10
-expect pad 50
+expect pad 60
 press LFO
 turn SELECT 10
 release LFO
 expect wob_pad 20
-expect pad 50
+expect pad 60
 key 3 down
 wait 30
 key 3 up
