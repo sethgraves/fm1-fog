@@ -12,7 +12,7 @@
 #define FD_POOL __attribute__((section(".pool")))
 #endif
 
-volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0, 0.0f, 0, 0.0f, 0.0f, 0};
+volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0, 0.0f, 0, 0.0f, 0.0f};
 volatile uint8_t fd_degree, fd_step, fd_voices;
 volatile uint32_t fd_stabs, fd_limited, fd_bad, fd_busy_us;
 volatile float fd_peak, fd_echo_peak;
@@ -524,11 +524,10 @@ static svf_t ehp, elp;
 
 /* the hiss's level: squared, so it fades in from nothing and breathes with the wobble; at the default 40 it sits
  * 6 dB under the sketch's (too much on the FM-1), at 100 a little over the sketch's top */
-static const float FOG_K[FD_NFOG] = {1.0f, 1.8f, 1.2f, 2.9f, 0.3f};   /* the beds level-matched to the hiss */
 static float hiss_gain(float h)
 {
     h = fm_clampf(h, 0.0f, 100.0f) * 0.01f;
-    return h * h * 0.044f;
+    return h * h * 0.044f * 1.8f;        /* (x 1.8: the tape bed as loud as the hiss it replaced) */
 }
 static float echo_level(float x) { return fm_minf(1.0f, x / 50.0f); }
 static float echo_fb(float x)
@@ -964,9 +963,9 @@ static void qloop_pick(float sd)         /* Stutter or Reverse pressed or let go
 #define LIM_T 0.89f                      /* the limiter: nothing past -1 dB */
 #define MIX 0.63f                        /* the sketch's master gain at its Volume 70 (70 % x 0.9) */
 static float b_ch[FD_MAXN];
-static svf_t hs[2], cr[2], rum[2], fz[2][4];
-static float fog_t1, fog_t2;             /* the beds' slow movements (phases, 0..1) */
-static float g_eout, g_fb, g_drv, g_rv, g_hiss, g_crk, g_ein = 1.0f;   /* glided (setTargetAtTime .08 s) */
+static svf_t hs[2];
+static float fog_t1;                     /* the bed's breath (a phase, 0..1) */
+static float g_eout, g_fb, g_drv, g_rv, g_hiss, g_ein = 1.0f;   /* glided (setTargetAtTime .08 s) */
 static float cmp_env, cmp_g = 1.0f, lim_env, gain_now;
 /* the echo's leveler: on what comes out of the echo only (not inside its loop, so it still spirals and distorts as
  * tuned), its level averaged over 100 ms and held near where the echo sits at the power-on setting. Over that it
@@ -975,13 +974,12 @@ static float cmp_env, cmp_g = 1.0f, lim_env, gain_now;
 #define EL_RATIO 6.0f
 static float el_env, el_g = 1.0f;
 static struct {                          /* what the effects need, worked out once a block */
-    float eout, s_eout, fb, s_fb, drv, s_drv, rv, s_rv, hiss, s_hiss, crk, s_crk;
+    float eout, s_eout, fb, s_fb, drv, s_drv, rv, s_rv, hiss, s_hiss;
     float ed_to, ed_k, cg, s_cg, gain, eg, s_eg, ein, s_ein;
     float dg, s_dg, sd, sl_rem;          /* dive's filter; a 16th; the slicer's clock at the block's start */
     uint32_t sl_st;
     uint8_t slicer;
-    float g_hp, g_lp, g_bp, g_ch, damp, g_rum, g_fz[4], fog_amp;
-    uint8_t fogt;
+    float g_hp, g_lp, g_bp, damp, fog_amp;
     float pk, epk;
     uint32_t bad;
     int limited;
@@ -1009,7 +1007,7 @@ void fd_init(void)
     for (i = 0; i < 557; i++)
         ap3[i] = 0.0f;
     for (i = 0; i < 2; i++) {
-        dv[i].a = dv[i].b = hs[i].a = hs[i].b = cr[i].a = cr[i].b = 0.0f;
+        dv[i].a = dv[i].b = hs[i].a = hs[i].b = 0.0f;
         pads[i].on = 0;
         pads[i].env = 0.0f;
     }
@@ -1035,7 +1033,6 @@ void fd_init(void)
     g_drv = echo_drive(fd_cfg.dub);
     g_rv = fd_cfg.space * 0.007f;
     g_hiss = hiss_gain(fd_cfg.hiss);
-    g_crk = fd_cfg.hiss * 0.005f;
     c_next = 0.05f * FD_SR;
     c_run = 0;
 }
@@ -1075,69 +1072,19 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
     uint32_t i;
     float pk = 0.0f, epk = 0.0f, lo, bp, gain_to = fx.gain;
     for (i = 0; i < n; i++) {
-        float x = b_ch[i], l, r, hl, hr, cl, cr_, ein, y, eo, wl, wr, m;
+        float x = b_ch[i], l, r, hl, hr, ein, y, eo, wl, wr, m;
         if (!f_ok(x)) {
             x = 0.0f;
             fx.bad++;
         }
-        /* hiss: white noise through a band-pass at 5.2 kHz (Q 0.5); crackle: a rare click (one in about 1100
-         * samples, most of them soft) through a high-pass at 1.2 kHz. HISS AND CRACKLE sets both */
-        switch (fx.fogt) {               /* the bed (fd_cfg.fog: FD_FOG_*) */
-        case FD_FOG_HISS:
-        default:
-            svf(&hs[0], rnds(), fx.g_bp, 2.0f, &lo, &bp);
-            hl = bp * 2.0f * fx.hiss;
-            svf(&hs[1], rnds(), fx.g_bp, 2.0f, &lo, &bp);
-            hr = bp * 2.0f * fx.hiss;
-            break;
-        case FD_FOG_TAPE:                /* darker, breathing */
-            svf(&hs[0], rnds(), fx.g_bp, K_1DB, &hl, &bp);
-            svf(&hs[1], rnds(), fx.g_bp, K_1DB, &hr, &bp);
-            hl *= fx.hiss * fx.fog_amp;
-            hr *= fx.hiss * fx.fog_amp;
-            break;
-        case FD_FOG_VINYL: {             /* a dark surface and a low rumble */
-            float rl, rr;
-            svf(&hs[0], rnds(), fx.g_bp, K_1DB, &hl, &bp);
-            svf(&hs[1], rnds(), fx.g_bp, K_1DB, &hr, &bp);
-            svf(&rum[0], rnds(), fx.g_rum, 0.7f, &rl, &bp);
-            svf(&rum[1], rnds(), fx.g_rum, 0.7f, &rr, &bp);
-            hl = (hl + rl * 6.0f) * fx.hiss;
-            hr = (hr + rr * 6.0f) * fx.hiss;
-            break;
-        }
-        case FD_FOG_WIND:                /* a band drifting, swelling */
-            svf(&hs[0], rnds(), fx.g_bp, 0.5f, &lo, &hl);
-            svf(&hs[1], rnds(), fx.g_bp, 0.5f, &lo, &hr);
-            hl *= fx.hiss * fx.fog_amp;
-            hr *= fx.hiss * fx.fog_amp;
-            break;
-        case FD_FOG_HAZE: {              /* the chord's notes an octave up, in noise */
-            int q2;
-            float nl = rnds(), nr = rnds();
-            hl = hr = 0.0f;
-            for (q2 = 0; q2 < 4; q2++) {
-                svf(&fz[0][q2], nl, fx.g_fz[q2], 0.02f, &lo, &bp);
-                hl += bp;
-                svf(&fz[1][q2], nr, fx.g_fz[q2], 0.02f, &lo, &bp);
-                hr += bp;
-            }
-            hl *= fx.hiss;
-            hr *= fx.hiss;
-            break;
-        }
-        }
-        {
-            uint32_t a = rnd(), b = rnd();
-            float ca = a < 3865471u ? rnds() * (rndf() < 0.1f ? 1.0f : 0.35f) : 0.0f;
-            float cb = b < 3865471u ? rnds() * (rndf() < 0.1f ? 1.0f : 0.35f) : 0.0f;
-            svf(&cr[0], ca, fx.g_ch, K_1DB, &lo, &bp);
-            cl = (ca - K_1DB * bp - lo) * fx.crk;
-            svf(&cr[1], cb, fx.g_ch, K_1DB, &lo, &bp);
-            cr_ = (cb - K_1DB * bp - lo) * fx.crk;
-        }
-        /* the echo: the chord and the crackle in */
-        ein = (x + (cl + cr_) * 0.7f) * fx.ein;
+        /* the bed: tape noise, white through a low-pass at 3 kHz, slowly breathing. (The sketch's hiss, a band at
+         * 5.2 kHz, and its crackle wore on the ear: gone) */
+        svf(&hs[0], rnds(), fx.g_bp, K_1DB, &hl, &bp);
+        svf(&hs[1], rnds(), fx.g_bp, K_1DB, &hr, &bp);
+        hl *= fx.hiss * fx.fog_amp;
+        hr *= fx.hiss * fx.fog_amp;
+        /* the echo: the chord in */
+        ein = x * fx.ein;
         fx.ein += fx.s_ein;
         if (!f_ok(ein)) {
             ein = 0.0f;
@@ -1184,9 +1131,8 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
         room((x + eo + b_pad[i] + b_kick[i] * 0.15f) * fx.rv, RV_FB, fx.damp, &wl, &wr);
         fx.rv += fx.s_rv;
         fx.hiss += fx.s_hiss;
-        fx.crk += fx.s_crk;
-        l = (x + eo + b_pad[i] + b_kick[i] + wl * RV_OUT + hl + cl) * MIX;
-        r = (x + eo + b_pad[i] + b_kick[i] + wr * RV_OUT + hr + cr_) * MIX;
+        l = (x + eo + b_pad[i] + b_kick[i] + wl * RV_OUT + hl) * MIX;
+        r = (x + eo + b_pad[i] + b_kick[i] + wr * RV_OUT + hr) * MIX;
         if (!f_ok(l) || !f_ok(r)) {
             l = r = 0.0f;
             fx.bad++;
@@ -1395,47 +1341,16 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     fx.sd = step_len;
     fx.slicer = gfx[FX_SLICER];
     glide(&g_rv, fm_clampf(c.space, 0.0f, 100.0f) * 0.007f, k08, n, &fx.rv, &fx.s_rv);
-    glide(&g_hiss, hiss_gain(c.hiss) * FOG_K[c.fog < FD_NFOG ? c.fog : 0], k08, n, &fx.hiss, &fx.s_hiss);
-    glide(&g_crk, fm_clampf(c.hiss, 0.0f, 100.0f) * 0.005f, k08, n, &fx.crk, &fx.s_crk);
+    glide(&g_hiss, hiss_gain(c.hiss), k08, n, &fx.hiss, &fx.s_hiss);
     fx.ed_to = step_len * 3.0f;          /* a dotted eighth */
     fx.ed_k = k08;
     fx.g_hp = tanw(260.0f);
     fx.g_lp = tanw(2600.0f);
-    {                                    /* the bed: its filters and slow movement this block */
-        float a1, a2;
+    {                                    /* the bed: its filter, its slow breath (0.13 Hz, 80 .. 100 %) */
         fog_t1 = wrap1(fog_t1 + (float)n * 0.13f / FD_SR);
-        fog_t2 = wrap1(fog_t2 + (float)n * 0.047f / FD_SR);
-        a1 = psin01(fog_t1);
-        a2 = psin01(fog_t2);
-        fx.fogt = c.fog < FD_NFOG ? c.fog : 0;
-        fx.fog_amp = 1.0f;
-        switch (fx.fogt) {
-        case FD_FOG_TAPE:
-            fx.g_bp = tanw(3000.0f);
-            fx.fog_amp = 0.8f + 0.2f * a1;
-            break;
-        case FD_FOG_VINYL:
-            fx.g_bp = tanw(1500.0f);
-            fx.g_rum = tanw(60.0f);
-            break;
-        case FD_FOG_WIND:
-            fx.g_bp = tanw(300.0f * fm_exp2f(1.0f + a1 + 0.5f * a2));   /* about 300 .. 2400 Hz */
-            fx.fog_amp = 0.55f + 0.45f * a2;
-            break;
-        case FD_FOG_HAZE: {
-            int k4;
-            for (k4 = 0; k4 < 4; k4++) {
-                int idx = c_deg + 2 * k4;
-                fx.g_fz[k4] = tanw(mtof((float)(c.root + PENTA[idx % 5] + 12 * (idx / 5))));
-            }
-            break;
-        }
-        default:
-            fx.g_bp = tanw(5200.0f);
-            break;
-        }
+        fx.g_bp = tanw(3000.0f);
+        fx.fog_amp = 0.8f + 0.2f * psin01(fog_t1);
     }
-    fx.g_ch = tanw(1200.0f);
     fx.damp = 1.0f - fm_exp2f(-6.2831853f * 1.442695f * 3600.0f / FD_SR);
     {                                    /* the echo's leveler (above) */
         float x = 3.0103f * fm_log2f(fm_maxf(el_env, 1e-9f)), to = 1.0f, k;

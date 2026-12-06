@@ -1,6 +1,6 @@
 # Fog dub for the M-Vave FM-1 (working name)
 
-Ambient dub in the vein of Vladislav Delay, Markus Guentner and Triola. A pentatonic chord soaked into hiss and tape
+Ambient dub in the vein of Vladislav Delay, Markus Guentner and Triola. A pentatonic chord soaked into tape noise and tape
 echo, a half-sunk pulse. The chord keeps going by itself; you play it by riding its length, tone and echo, like a dub
 engineer. It never rides the knobs for you.
 
@@ -19,7 +19,7 @@ its sound, figure for figure.
 | Control | |
 | --- | --- |
 | K1 to K4 | LENGTH (short stab to longer swell), TONE (dark to bright), ECHO, HITS (how many extra stabs) |
-| GLO held, K1 to K4 | SPACE (reverb), HISS (hiss and crackle), TEMPO (90 to 128 bpm), WOBBLE (how fast every wobble moves) |
+| GLO held, K1 to K4 | SPACE (reverb), HISS (the tape-noise bed), TEMPO (90 to 128 bpm), WOBBLE (how fast every wobble moves) |
 | LFO held, a knob | that knob's wobble depth instead of its value (LENGTH to HISS; 0 is still). Each wobbles out of step with the others |
 | PRESET | voice: SAW (the sketch's), ORGAN (short and choppy), STRING (plucked). The next chord plays it |
 | SELECT (the knob printed SELECT) | the pad under the stabs: a soft pad holding the chord, swelling into each new one (0 is off; LFO held: its wobble) |

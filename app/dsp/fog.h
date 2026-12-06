@@ -25,9 +25,7 @@ typedef struct {
     uint8_t pattern;                     /* the rhythm, 0..FD_NPAT-1 (from the next bar) */
     float swing;                         /* 0..100: the off 16ths up to a third of a 16th late */
     float kick;                          /* the sub kick's level, 0..100 (0: off) */
-    uint8_t fog;                         /* the bed under it all: FD_FOG_* (HISS sets its level) */
 } fd_cfg_t;
-enum { FD_FOG_HISS, FD_FOG_TAPE, FD_FOG_VINYL, FD_FOG_WIND, FD_FOG_HAZE, FD_NFOG };
 #define FD_NPAT 7
 const char *fd_pat_name(int p);
 int fd_pat_len(int p);

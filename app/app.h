@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Seth Graves; built on fm1-base by Charles Vestal */
-/* Fog dub for the FM-1 (working name): a pentatonic dub chord soaked in tape echo, hiss and crackle, played by riding
+/* Fog dub for the FM-1 (working name): a pentatonic dub chord soaked in tape echo and tape noise, played by riding
  * its length, tone and echo. This header is the app's half of the contract with the platform (device/unity.c,
  * host/plat_host.c). */
 #pragma once
