@@ -9,7 +9,7 @@
  *
  *   K1 LENGTH  K2 TONE  K3 ECHO  K4 HITS;  GLO held: K1 SPACE  K2 HISS  K3 TEMPO  K4 WOBBLE (its speed)
  *   LFO held + a knob: that knob's wobble depth instead of its value (0: still)
- *   PRESET voice: SAW (the sketch's), ORGAN, STRING;  SELECT the pad under the stabs (0: off; LFO held: its wobble)
+ *   PRESET voice: SAW (the sketch's), ORGAN, STRING;  SELECT (the knob printed SELECT) the pad under the stabs (0: off; LFO held: its wobble)
  *   ALGORITHM key  MASTER volume  PLAY the pattern on / off  SEQ the next chord from the next bar  SAVE power-on sound
  *   HOME (for testing): the busiest moment's CPU since the last press, and any dropouts
  *
@@ -54,7 +54,7 @@ static float live[NP];                   /* the values with their wobble, as the
 
 static void settings_defaults(void)
 {
-    static const uint8_t D[NP] = {40, 38, 62, 35, 45, 40, 107, 20, 30};   /* the sketch's, at 107 bpm; the pad under */
+    static const uint8_t D[NP] = {40, 38, 62, 35, 45, 40, 107, 20, 40};   /* the sketch's, at 107 bpm; the pad under */
     int i;
     set.magic = SET_MAGIC;
     set.key = 9;                         /* A minor, the sketch's first */

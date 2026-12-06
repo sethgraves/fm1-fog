@@ -368,14 +368,14 @@ FD_RAM void vc_run(vc_t *v, float *out, uint32_t n)
 
 /* ------------------------------------------------------------ the pad --- */
 /* A soft pad under the stabs, holding the chord: two detuned triangles a note (-11 and +10 cents) through a dark
- * low-pass (1.1 kHz). A new chord (or key) swells in over about 1.5 s while the old one fades over about 2. Into the
+ * low-pass (1.6 kHz). A new chord (or key) swells in over about 1.5 s while the old one fades over about 2. Into the
  * mix and the reverb, not the echo (it would only thicken the tails). PAD sets its level (0: off) */
 typedef struct {
     float ph[8], inc[8], env, to;
     svf_t f;
     uint8_t on;
 } pad_t;
-#define PAD_GAIN 0.06f                   /* PAD at 100: about the stabs' loudness (tests) */
+#define PAD_GAIN 0.15f                   /* PAD at 100: about as loud as the rest of the mix */
 static pad_t pads[2];
 static int pad_cur = -1;
 static uint8_t pad_deg = 255, pad_root;
@@ -413,7 +413,7 @@ static void pad_follow(uint8_t deg, uint8_t root)   /* the chord changed: the ne
 static void pad_run(uint32_t n, float level)   /* into b_pad */
 {
     const float ka = 1.0f - fm_exp2f(-1.442695f / (0.5f * FD_SR)), kr = 1.0f - fm_exp2f(-1.442695f / (0.7f * FD_SR));
-    float g = tanw(1100.0f), lo, bp;
+    float g = tanw(1600.0f), lo, bp;
     uint32_t i, j;
     int s;
     for (i = 0; i < n; i++)
@@ -1211,8 +1211,8 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     fx.limited = 0;
     pad_follow(c_deg, c.root);
     {
-        float pl = fm_clampf(c.pad, 0.0f, 100.0f) * 0.01f;
-        pad_run(n, pl * pl * PAD_GAIN);
+        float pl = fm_clampf(c.pad, 0.0f, 100.0f) * 0.01f;   /* even, not squared: squared, 30 was lost under the fog */
+        pad_run(n, pl * PAD_GAIN);
     }
     PLAT_FAR(fx_run)(lr, n);
     sl_rem = fx.sl_rem;                  /* (stopped, it runs on by itself) */
