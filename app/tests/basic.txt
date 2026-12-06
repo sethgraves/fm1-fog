@@ -136,13 +136,22 @@ wait 30
 key 4 up
 wait 3000
 turn PRESET 1
-expect voice 3
-key 6 down
-wait 30
-key 6 up
-wait 3000
-turn PRESET 1
 expect voice 0
+# the pad on SELECT: up, its wobble with LFO held, off
+turn SELECT 10
+expect pad 50
+press LFO
+turn SELECT 10
+release LFO
+expect wob_pad 20
+expect pad 50
+key 3 down
+wait 30
+key 3 up
+wait 4000
+turn SELECT -30
+expect pad 0
+wait 2000
 expect bad 0
 # the key: ALGORITHM
 turn ALGO 1

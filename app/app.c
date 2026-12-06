@@ -9,7 +9,7 @@
  *
  *   K1 LENGTH  K2 TONE  K3 ECHO  K4 HITS;  GLO held: K1 SPACE  K2 HISS  K3 TEMPO  K4 WOBBLE (its speed)
  *   LFO held + a knob: that knob's wobble depth instead of its value (0: still)
- *   PRESET voice: SAW (the sketch's), ORGAN, STRING, PAD
+ *   PRESET voice: SAW (the sketch's), ORGAN, STRING;  SELECT the pad under the stabs (0: off; LFO held: its wobble)
  *   ALGORITHM key  MASTER volume  PLAY the pattern on / off  SEQ the next chord from the next bar  SAVE power-on sound
  *   HOME (for testing): the busiest moment's CPU since the last press, and any dropouts
  *
@@ -20,43 +20,48 @@
 #include "fog.h"
 
 /* ------------------------------------------------------------ the knobs --- */
-enum { P_LEN, P_TONE, P_ECHO, P_HITS, P_SPACE, P_HISS, P_TEMPO, P_WSPEED, NP };
-#define NWOB 6                           /* LENGTH .. HISS can wobble */
-static const char *const P_NAME[NP] = {"LENGTH", "TONE", "ECHO", "HITS", "SPACE", "HISS", "TEMPO", "WOBBLE"};
-static const uint8_t P_MIN[NP] = {0, 0, 0, 0, 0, 0, 90, 1}, P_MAX[NP] = {100, 100, 100, 100, 100, 100, 128, 100};
-static const uint8_t P_STEP[NP] = {2, 2, 2, 2, 2, 2, 1, 2};
+enum { P_LEN, P_TONE, P_ECHO, P_HITS, P_SPACE, P_HISS, P_TEMPO, P_WSPEED, P_PAD, NP };
+#define NWOB 6                           /* LENGTH .. HISS can wobble, and PAD */
+static int wob_ok(int p) { return p < NWOB || p == P_PAD; }
+static const char *const P_NAME[NP] = {"LENGTH", "TONE", "ECHO", "HITS", "SPACE", "HISS", "TEMPO", "WOBBLE", "PAD"};
+static const uint8_t P_MIN[NP] = {0, 0, 0, 0, 0, 0, 90, 1, 0}, P_MAX[NP] = {100, 100, 100, 100, 100, 100, 128, 100, 100};
+static const uint8_t P_STEP[NP] = {2, 2, 2, 2, 2, 2, 1, 2, 2};
 static const uint8_t LAYER[2][4] = {{P_LEN, P_TONE, P_ECHO, P_HITS}, {P_SPACE, P_HISS, P_TEMPO, P_WSPEED}};
 
 /* the voices on PRESET (fog.c says what each is) */
-#define NVOICE 4
-static const uint8_t VOICE[NVOICE] = {FD_V_SAW, FD_V_ORGAN, FD_V_PLUCK, FD_V_PAD};
-static const char *const V_NAME[NVOICE] = {"SAW", "ORGAN", "STRING", "PAD"};
+#define NVOICE 3                         /* (the pad voice became the pad layer, on SELECT) */
+static const uint8_t VOICE[NVOICE] = {FD_V_SAW, FD_V_ORGAN, FD_V_PLUCK};
+static const char *const V_NAME[NVOICE] = {"SAW", "ORGAN", "STRING"};
 
 /* -------------------------------------------------------------- settings --- */
-#define SET_MAGIC 0x46444231u            /* "FDB1" */
+#define SET_MAGIC 0x46444232u            /* "FDB2" (FDB1: before the pad, read and carried over) */
 typedef struct {
     uint32_t magic;
     uint8_t key;                         /* 0..11, C..B */
     uint8_t run;                         /* the pattern on at power-on */
     uint8_t v[NP];
-    uint8_t wob[NWOB];                   /* 0..100 */
-    uint8_t voice;                       /* 0..NVOICE-1 (was spare: older saves read as the saw) */
+    uint8_t wob[NP];                     /* 0..100 (the ones wob_ok says) */
+    uint8_t voice;                       /* 0..NVOICE-1 */
     uint8_t rsv[3];
 } settings_t;
+typedef struct {                         /* FDB1's */
+    uint32_t magic;
+    uint8_t key, run, v[8], wob[6], voice, rsv[3];
+} settings1_t;
 static settings_t set;
 static uint8_t set_dirty;
 static float live[NP];                   /* the values with their wobble, as the engine hears them */
 
 static void settings_defaults(void)
 {
-    static const uint8_t D[NP] = {40, 38, 62, 35, 45, 40, 107, 20};   /* the sketch's, at 107 bpm */
+    static const uint8_t D[NP] = {40, 38, 62, 35, 45, 40, 107, 20, 30};   /* the sketch's, at 107 bpm; the pad under */
     int i;
     set.magic = SET_MAGIC;
     set.key = 9;                         /* A minor, the sketch's first */
     set.run = 1;
     for (i = 0; i < NP; i++)
         set.v[i] = D[i];
-    for (i = 0; i < NWOB; i++)
+    for (i = 0; i < NP; i++)
         set.wob[i] = 0;
     set.voice = 0;
 }
@@ -69,8 +74,8 @@ static int settings_ok(void)
     for (i = 0; i < NP; i++)
         if (set.v[i] < P_MIN[i] || set.v[i] > P_MAX[i])
             return 0;
-    for (i = 0; i < NWOB; i++)
-        if (set.wob[i] > 100)
+    for (i = 0; i < NP; i++)
+        if (set.wob[i] > 100 || (set.wob[i] && !wob_ok(i)))
             return 0;
     return 1;
 }
@@ -100,6 +105,7 @@ static void cfg_push(void)               /* the values (with wobble) to the engi
     fd_cfg.root = (uint8_t)root_of(set.key);
     fd_cfg.run = set.run;
     fd_cfg.voice = VOICE[set.voice];
+    fd_cfg.pad = live[P_PAD];
 }
 
 /* the wobble: one shared LFO, each knob riding it by its own depth, each a little out of step (the sketch's) */
@@ -117,7 +123,7 @@ static void wobble(void)
         wob_ph -= 6.2831853f * 64.0f;
     for (i = 0; i < NP; i++) {
         float v = (float)set.v[i];
-        if (i < NWOB && set.wob[i])
+        if (wob_ok((int)i) && set.wob[i])
             v = fm_clampf(v + (float)set.wob[i] * 0.5f * fm_sinf(wob_ph + (float)i * 1.7f), (float)P_MIN[i],
                           (float)P_MAX[i]);
         live[i] = v;
@@ -135,8 +141,27 @@ void app_panic(void) { fd_panic(); }
 
 void app_init(void)
 {
-    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || !settings_ok())
-        settings_defaults();
+    {
+        static union {
+            settings_t s2;
+            settings1_t s1;
+        } b;
+        int got = plat_store_load(OBJ_SETTINGS, &b, sizeof b), i;
+        if (got == (int)sizeof(settings_t) && b.s2.magic == SET_MAGIC) {
+            set = b.s2;
+        } else if (got == (int)sizeof(settings1_t) && b.s1.magic == 0x46444231u) {
+            settings_defaults();         /* FDB1: everything carried over, the pad at its default */
+            set.key = b.s1.key;
+            set.run = b.s1.run;
+            for (i = 0; i < 8; i++)
+                set.v[i] = b.s1.v[i];
+            for (i = 0; i < NWOB; i++)
+                set.wob[i] = b.s1.wob[i];
+            set.voice = b.s1.voice < NVOICE ? b.s1.voice : 0;   /* (the pad voice is gone) */
+        }
+        if (!settings_ok())
+            settings_defaults();
+    }
     wob_ms = plat_ms();
     wobble();
     fd_init();
@@ -270,7 +295,7 @@ static void knob_turn(int p, int32_t d)
 {
     char t[32];                          /* "LENGTH WOBBLE" and the like (12 overran: the crash with LFO held) */
     if (ui.lfo) {                        /* LFO held: the knob's wobble depth */
-        if (p >= NWOB) {
+        if (!wob_ok(p)) {
             app_say(P_NAME[p], "NO WOBBLE");
             return;
         }
@@ -396,6 +421,8 @@ static void input(void)
         ui.redraw = 1;
     ui.btn = btn;
     /* the encoders */
+    if ((d = plat_enc(EN_SELECT)) != 0)   /* the pad under the stabs (LFO held: its wobble) */
+        knob_turn(P_PAD, d);
     if ((d = plat_enc(EN_PRESET)) != 0) {   /* the voice: the next chord plays it */
         set.voice = (uint8_t)(((int32_t)set.voice + d % NVOICE + NVOICE) % NVOICE);
         set_dirty = 1;
@@ -500,12 +527,12 @@ static void draw_top(void)
         cv_text(kx, 0, &FONT_XS, P_NAME[p], ui.lfo ? C_FACC : C_FDIM);
         cv_rect(kx, 18, 50, 4, C_FLINE);
         if (ui.lfo) {
-            w = p < NWOB ? set.wob[p] / 2 : 0;
+            w = wob_ok(p) ? set.wob[p] / 2 : 0;
             cv_rect(kx, 18, w, 4, C_FINK);
         } else {
             w = (int32_t)(((int32_t)set.v[p] - P_MIN[p]) * 50 / (P_MAX[p] - P_MIN[p]));
             cv_rect(kx, 18, w, 4, c);
-            if (p < NWOB && set.wob[p])
+            if (wob_ok(p) && set.wob[p])
                 cv_rect(kx + (int32_t)(live[p] * 0.49f), 15, 2, 10, C_FINK);
         }
     }
@@ -574,7 +601,7 @@ void app_frame(void)
     if (now - last_wob > 100u) {         /* the wobble's ticks move */
         int i;
         last_wob = now;
-        for (i = 0; i < NWOB; i++)
+        for (i = 0; i < NP; i++)
             if (set.wob[i])
                 ui.redraw = 1;
     }
@@ -625,6 +652,10 @@ int app_expect(const char *what, int *got)
         *got = (int)fd_bad;
     else if (!strcmp(what, "limited"))
         *got = (int)fd_limited;
+    else if (!strcmp(what, "pad"))
+        *got = set.v[P_PAD];
+    else if (!strcmp(what, "wob_pad"))
+        *got = set.wob[P_PAD];
     else if (!strcmp(what, "voice"))
         *got = set.voice;
     else if (!strcmp(what, "slicer"))

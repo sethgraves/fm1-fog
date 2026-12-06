@@ -12,7 +12,7 @@
 #define FD_POOL __attribute__((section(".pool")))
 #endif
 
-volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0};
+volatile fd_cfg_t fd_cfg = {40.0f, 38.0f, 62.0f, 35.0f, 45.0f, 40.0f, 107.0f, 57, 1, 0, 0.0f};
 volatile uint8_t fd_degree, fd_step, fd_voices;
 volatile uint32_t fd_stabs, fd_limited, fd_bad, fd_busy_us;
 volatile float fd_peak, fd_echo_peak;
@@ -27,7 +27,8 @@ FDI float f_abs(float x) { return x < 0.0f ? -x : x; }
 FDI float f_max(float a, float b) { return a > b ? a : b; }
 FDI float f_clamp(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 /* a real number, and not a runaway one: the sketch's guard (a silent frame in Lossy once jammed the whole echo).
- * By its bits, so no compiler setting can take the test away */
+ * By its bits, so no compiler setting can take the test away. 64: far past any real level (8 caught loud, valid
+ * mixes: every glitch held with Filter dive's resonance) */
 FDI int f_ok(float x)
 {
     union {
@@ -35,7 +36,7 @@ FDI int f_ok(float x)
         uint32_t u;
     } b;
     b.f = x;
-    return (b.u & 0x7F800000u) != 0x7F800000u && f_abs(x) < 8.0f;
+    return (b.u & 0x7F800000u) != 0x7F800000u && f_abs(x) < 64.0f;
 }
 static uint32_t rng = 0x2545F491u;
 FDI uint32_t rnd(void)
@@ -122,6 +123,7 @@ void fd_fx(int fx, int on)
 /* the sketch's stab(): four notes, two saws each (-7 and +6 cents), one resonant low-pass (Q 3 dB) sweeping from
  * its top down to 18 % of it (not under 160 Hz) over the length, the level up to 0.16 in 6 ms and down to nothing at
  * the length + 50 ms. CHORD LENGTH 0..100: 0.12 .. 1.02 s; CHORD TONE: the top, 300 .. 4100 Hz */
+#define FD_MAXN 256u                      /* a block, at most */
 #define NV 8
 #define NOSC 8
 #define KSN 448u                         /* a plucked string's line: the lowest note, A2 at 110 Hz, is 401 samples */
@@ -145,7 +147,7 @@ static const uint8_t PENTA[5] = {0, 3, 5, 7, 10};
 
 /* The voices. The same four notes and the same knobs in each: LENGTH how long it sounds, TONE how bright.
  *   SAW     the sketch's: two detuned saws a note, a resonant low-pass sweeping down
- *   ORGAN   a square a note and a sine an octave up, softly keyed (8 ms), held for most of its length, a plain low-pass
+ *   ORGAN   a square a note and a sine an octave up, softly keyed (8 ms), short and choppy, a plain low-pass
  *   STRING  a plucked string a note (Karplus-Strong): LENGTH how long it rings; TONE the pluck's brightness and the
  *           saw's low-pass, sweeping down (it was too bright with TONE all the way down)
  *   PAD     two detuned triangles a note, a slow swell (LENGTH: the swell), a gentle low-pass
@@ -189,8 +191,8 @@ static void stab(uint32_t at, int degree, const fd_cfg_t *c)
         end = top;
         v->k = 1.2f;
         a = 0.008f;
-        h = len * 0.6f;
-        r = len * 0.4f + 0.08f;
+        h = len * 0.22f;                 /* (held 60 % it ran long: past LENGTH 14 a steady pad) */
+        r = len * 0.3f + 0.02f;
         break;
     case FD_V_PLUCK: {
         float lp = 0.04f + t * 0.6f, z = 0.0f, t60 = len * 2.2f + 0.2f;   /* (softer: too bright)*/
@@ -362,6 +364,86 @@ FD_RAM void vc_run(vc_t *v, float *out, uint32_t n)
         }
     }
     v->age += m;
+}
+
+/* ------------------------------------------------------------ the pad --- */
+/* A soft pad under the stabs, holding the chord: two detuned triangles a note (-11 and +10 cents) through a dark
+ * low-pass (1.1 kHz). A new chord (or key) swells in over about 1.5 s while the old one fades over about 2. Into the
+ * mix and the reverb, not the echo (it would only thicken the tails). PAD sets its level (0: off) */
+typedef struct {
+    float ph[8], inc[8], env, to;
+    svf_t f;
+    uint8_t on;
+} pad_t;
+#define PAD_GAIN 0.06f                   /* PAD at 100: about the stabs' loudness (tests) */
+static pad_t pads[2];
+static int pad_cur = -1;
+static uint8_t pad_deg = 255, pad_root;
+static float b_pad[FD_MAXN], g_pad;
+static uint32_t pad_rng = 12345u;       /* its own: the pattern's dice stay as they were */
+
+static void pad_follow(uint8_t deg, uint8_t root)   /* the chord changed: the new one in, the old one out */
+{
+    pad_t *p;
+    int k;
+    if (deg == pad_deg && root == pad_root)
+        return;
+    pad_deg = deg;
+    pad_root = root;
+    if (pad_cur >= 0)
+        pads[pad_cur].to = 0.0f;
+    pad_cur = pad_cur == 0 ? 1 : 0;
+    p = &pads[pad_cur];
+    for (k = 0; k < 4; k++) {
+        int idx = deg + 2 * k;
+        float f = mtof((float)(root + PENTA[idx % 5] + 12 * (idx / 5) - 12));
+        p->inc[2 * k] = f * 0.993667f / FD_SR;
+        p->inc[2 * k + 1] = f * 1.005793f / FD_SR;
+        p->ph[2 * k] = (float)((pad_rng = pad_rng * 1664525u + 1013904223u) >> 8) * (1.0f / 16777216.0f);
+        p->ph[2 * k + 1] = (float)((pad_rng = pad_rng * 1664525u + 1013904223u) >> 8) * (1.0f / 16777216.0f);
+    }
+    if (!p->on) {
+        p->env = 0.0f;
+        p->f.a = p->f.b = 0.0f;
+    }
+    p->to = 1.0f;
+    p->on = 1;
+}
+
+static void pad_run(uint32_t n, float level)   /* into b_pad */
+{
+    const float ka = 1.0f - fm_exp2f(-1.442695f / (0.5f * FD_SR)), kr = 1.0f - fm_exp2f(-1.442695f / (0.7f * FD_SR));
+    float g = tanw(1100.0f), lo, bp;
+    uint32_t i, j;
+    int s;
+    for (i = 0; i < n; i++)
+        b_pad[i] = 0.0f;
+    if (level <= 0.0f && !pads[0].on && !pads[1].on)
+        return;
+    for (s = 0; s < 2; s++) {
+        pad_t *p = &pads[s];
+        if (!p->on)
+            continue;
+        for (i = 0; i < n; i++) {
+            float x = 0.0f;
+            for (j = 0; j < 8; j++) {
+                float ph = p->ph[j];
+                x += ph < 0.5f ? 4.0f * ph - 1.0f : 3.0f - 4.0f * ph;
+                ph += p->inc[j];
+                p->ph[j] = ph >= 1.0f ? ph - 1.0f : ph;
+            }
+            svf(&p->f, x, g, 1.0f, &lo, &bp);
+            p->env += (p->to - p->env) * (p->to > p->env ? ka : kr);
+            b_pad[i] += lo * p->env;
+        }
+        if (p->to == 0.0f && p->env < 0.0005f)
+            p->on = 0;
+    }
+    for (i = 0; i < n; i++) {
+        float t = (float)i / (float)n;
+        b_pad[i] *= g_pad + (level - g_pad) * t;
+    }
+    g_pad = level;
 }
 
 /* ------------------------------------------------------------ the echo --- */
@@ -751,7 +833,6 @@ static void qloop_pick(float sd)         /* Stutter or Reverse pressed or let go
 }
 
 /* ----------------------------------------------------------- the render --- */
-#define FD_MAXN 256u
 #define LIM_T 0.89f                      /* the limiter: nothing past -1 dB */
 #define MIX 0.63f                        /* the sketch's master gain at its Volume 70 (70 % x 0.9) */
 static float b_ch[FD_MAXN];
@@ -898,12 +979,12 @@ FD_RAM void fx_run(int32_t *lr, uint32_t n)
         eo *= fx.eg;
         fx.eg += fx.s_eg;
         /* the reverb: the chord and the echo in */
-        room((x + eo) * fx.rv, RV_FB, fx.damp, &wl, &wr);
+        room((x + eo + b_pad[i]) * fx.rv, RV_FB, fx.damp, &wl, &wr);
         fx.rv += fx.s_rv;
         fx.hiss += fx.s_hiss;
         fx.crk += fx.s_crk;
-        l = (x + eo + wl * RV_OUT + hl + cl) * MIX;
-        r = (x + eo + wr * RV_OUT + hr + cr_) * MIX;
+        l = (x + eo + b_pad[i] + wl * RV_OUT + hl + cl) * MIX;
+        r = (x + eo + b_pad[i] + wr * RV_OUT + hr + cr_) * MIX;
         if (!f_ok(l) || !f_ok(r)) {
             l = r = 0.0f;
             fx.bad++;
@@ -1067,8 +1148,8 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
             }
             PLAT_FAR(vc_run)(v, b_ch, n);
         }
-    for (i = 0; i < n; i++) {            /* a soft ceiling on the chord: untouched up to 2, never past 4. (Eight bright
-                                          * stabs at once could pass the guard's 8, which takes a value as broken) */
+    for (i = 0; i < n; i++) {            /* a soft ceiling on the chord: untouched up to 2, never past 4 (eight bright
+                                          * stabs at once) */
         float x = b_ch[i], ax = f_abs(x);
         if (ax > 2.0f) {
             float y = 4.0f - 4.0f / (ax);   /* 2 at 2, 4 at infinity, slope 1 at 2 */
@@ -1128,6 +1209,11 @@ void fd_render(int32_t *lr, uint32_t n, float gain)
     cmp_g = cg_to;
     fx.gain = gain;
     fx.limited = 0;
+    pad_follow(c_deg, c.root);
+    {
+        float pl = fm_clampf(c.pad, 0.0f, 100.0f) * 0.01f;
+        pad_run(n, pl * pl * PAD_GAIN);
+    }
     PLAT_FAR(fx_run)(lr, n);
     sl_rem = fx.sl_rem;                  /* (stopped, it runs on by itself) */
     sl_st = fx.sl_st;

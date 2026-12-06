@@ -21,6 +21,7 @@ typedef struct {
     uint8_t root;                        /* the key's MIDI note (A 57 .. G# 68, as the sketch's) */
     uint8_t run;                         /* the pattern playing */
     uint8_t voice;                       /* FD_V_* */
+    float pad;                           /* the pad under the stabs, 0..100 (0: off) */
 } fd_cfg_t;
 enum { FD_V_SAW, FD_V_ORGAN, FD_V_PLUCK, FD_V_PAD, FD_V_NOISE, FD_NVOICE };   /* (STRING is the pluck) */
 
