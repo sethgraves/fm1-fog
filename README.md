@@ -54,7 +54,7 @@ On a computer, without an FM-1:
 
 ## Roadmap
 
-- v1 core (this): chord, pattern, tape echo, reverb, hiss and crackle, compressor; knobs, wobble, chord keys
+- v1 core: chord, pattern, tape echo, reverb, tape-noise bed, compressor; knobs, wobble, chord keys
 - glitch keys before the echo: Slow stutter, Lossy, Dropout
 - glitch keys after the echo: Stutter, Reverse, Slicer, Echo throw, Filter dive
 - v2: internet radio from FM-1 RADIO as the fog bed
