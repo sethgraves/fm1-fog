@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: MPL-2.0
+# AMBI-DUB's release: built from source on GitHub by the shared FM-1 builder, its packages signed with build
+# provenance. As JAZZBIENT's (sethgraves/fm1-jazz) and DREAM's (sethgraves/fm1-dream). A version with a suffix
+# (v0.9-beta) is a pre-release. Its notes are .github/release-notes.md. Push a tag vX.Y: a draft release is
+# made, the builder builds and signs the packages into it, they are verified against this commit, and the release
+# is published.
+name: AMBI-DUB release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ambi-dub-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4          # (the release notes)
+        with:
+          persist-credentials: false
+      - name: Prepare a draft without replacing a public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          # (the versions base/tools/build.py --release takes)
+          [[ "$version" =~ ^[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]{1,2})?(-[A-Za-z0-9]+)?$ ]]
+          flags=(--prerelease=false)
+          if [[ "$version" == *-* ]]; then flags=(--prerelease --latest=false); fi
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              # a release just published from GitHub's page (which is how its tag was made) and still empty: back
+              # to a draft while its packages are built, signed and checked. One with packages is never rebuilt.
+              n=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets | length')
+              [[ "$n" == 0 ]] || { echo 'Refusing to rebuild a public release'; exit 1; }
+              gh release edit "$GITHUB_REF_NAME" --draft=true
+              # its title, notes and pre-release flag as a tag-made one's (whatever was typed on the page is replaced)
+              gh release edit "$GITHUB_REF_NAME" --title "AMBI-DUB $version" --notes-file .github/release-notes.md \
+                "${flags[@]}"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+              --title "AMBI-DUB $version" --notes-file .github/release-notes.md "${flags[@]}"
+          fi
+
+  firmware:
+    needs: prepare
+    # The Firmware Hub recognises attestations from this reviewed builder tag.
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      sdk: true
+      tests-block: true
+      build: |
+        set -euo pipefail
+        version=${GITHUB_REF_NAME#v}
+        # the fonts' OpenType features (base/tools/gen_font.py): Pillow's raqm, which loads the system's FriBiDi
+        sudo apt-get install -y -qq libfribidi0
+        python3 -c "from PIL import features; assert features.check('raqm'), 'Pillow without raqm'"
+        python3 base/tools/build.py app --release "$version"
+        mkdir -p build/release-assets
+        cp "app/build/ambi-dub-$version.fwsc" build/release-assets/
+        # the firmware described for hubs (base/docs/FIRMWARE-JSON.md)
+        cp app/build/firmware.json build/release-assets/
+      test: |
+        set -euo pipefail
+        python3 base/tools/build.py app --host
+        mkdir -p build/host-run
+        app/build/host/ambi-dub_host app/tests/basic.txt build/host-run
+        cc -O2 -DPLAT_HOST -I base/include -I app/dsp app/tests/fog_test.c -lm -o build/fog_test
+        build/fog_test build/host-run
+      packages: build/release-assets/*
+
+  verify:
+    needs: firmware
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: build/attested
+      - name: Verify checksums and signed source provenance
+        working-directory: build/attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          for package in build/release-assets/*.fwsc build/release-assets/firmware.json; do
+            gh attestation verify "$package" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow zvenson/fm1-build/.github/workflows/build.yml \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
+      - name: Publish the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false

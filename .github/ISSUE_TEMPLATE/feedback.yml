@@ -1,0 +1,25 @@
+name: Feedback
+description: How AMBI-DUB plays and sounds for you
+labels: [feedback]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for trying AMBI-DUB. Anything is useful, short or long.
+  - type: textarea
+    id: notes
+    attributes:
+      label: What did you notice?
+      description: What sounds good, what sounds off, what you'd change or leave alone.
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Settings
+      description: The voice, key, rhythm and knob settings you were using, if it matters.
+      placeholder: e.g. Organ, A minor, HALF-TIME, pad at 60, kick on
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: "1.0"

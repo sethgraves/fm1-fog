@@ -1,0 +1,26 @@
+name: Bug
+description: Something that doesn't work, glitches or sounds broken
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: meter
+    attributes:
+      label: HOME meter
+      description: If it was a click, glitch or dropout, press HOME afterwards and copy what it shows (or attach a photo).
+  - type: input
+    id: settings
+    attributes:
+      label: Settings
+      placeholder: e.g. String, D minor, 5 OVER 4, ECHO around 80
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: "1.0"

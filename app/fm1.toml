@@ -15,6 +15,6 @@ credits = "Built on fm1-base by Charles Vestal and felucca-bsp, from Felucca by 
 author = "Seth Graves"
 description = "Ambient dub for the FM-1, after Vladislav Delay, Markus Guentner and Triola: a pentatonic chord soaked in tape echo and tape noise, played by riding its length, tone and echo. The top of the echo spirals into distortion."
 tags = ["synth", "ambient"]
-install = ""
+install = "https://github.com/sethgraves/fm1-fog#install"
 site = ""
 screenshot = "app/docs/img/screen-playing.png"
